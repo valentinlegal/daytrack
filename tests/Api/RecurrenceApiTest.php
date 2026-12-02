@@ -5,6 +5,7 @@ namespace App\Tests\Api;
 use App\Tests\Support\DayApi;
 use App\Tests\Support\JiraApi;
 use App\Tests\Support\RecurrenceApi;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
@@ -121,6 +122,17 @@ final class RecurrenceApiTest extends WebTestCase
         self::assertSame(['09:00-10:00 SHOP-482'], self::blocks($this->day()));
     }
 
+    public function testDeuxCreneauxDeLaFenetreSurLeMemeQuartDHeureSeRefusent(): void
+    {
+        // When
+        [$status, $body] = $this->putRecurrence(0, [self::pause('12:00', '13:00'), self::pause('12:45', '13:15')], self::weekly());
+
+        // Then
+        self::assertSame(422, $status);
+        self::assertSame([['field' => 'changes[1]', 'message' => 'Deux créneaux du geste couvrent le même quart d\'heure.']], $body['violations']);
+        self::assertSame(0, $this->recurrenceRows());
+    }
+
     public function testLesJoursSeChoisissentParmiLesJoursTravailles(): void
     {
         $change = [self::work('09:15', '09:30', 'OPS-12', 'Daily')];
@@ -170,24 +182,9 @@ final class RecurrenceApiTest extends WebTestCase
         self::assertSame(0, $this->recurrenceRows());
     }
 
-    public function testJusquAuNeVaPasAvantLeJourDuBloc(): void
+    public function testUneFinQuiNEstPasUneDateSeRefuse(): void
     {
         $change = [self::work('09:15', '09:30', 'OPS-12', 'Daily')];
-
-        [$status, $body] = $this->putRecurrence(0, $change, self::weekly(until: '2026-10-05'));
-        self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.until', 'message' => 'Choisissez un jour à partir du mardi 6 octobre.']], $body['violations']);
-
-        [$status, $body] = $this->putRecurrence(0, $change, self::weekly(until: '2026-09-30'), date: '2026-10-01');
-        self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.until', 'message' => 'Choisissez un jour à partir du jeudi 1er octobre.']], $body['violations']);
-
-        // D'une autre année que celle d'aujourd'hui, il dit la sienne, comme la fenêtre.
-        self::mockTime('2026-12-28 10:00:00 Europe/Paris');
-        [$status, $body] = $this->putRecurrence(0, $change, self::weekly(until: '2027-01-04'), date: '2027-01-05');
-        self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.until', 'message' => 'Choisissez un jour à partir du mardi 5 janvier 2027.']], $body['violations']);
-        self::mockTime('2026-10-06 15:20:00 Europe/Paris');
 
         foreach (['2026-02-30', '06/10/2026', '2026-10-6', 'demain'] as $until) {
             [$status, $body] = $this->putRecurrence(0, $change, self::weekly(until: $until));
@@ -195,10 +192,63 @@ final class RecurrenceApiTest extends WebTestCase
             self::assertSame([['field' => 'recurrence.until', 'message' => 'Une date s\'écrit AAAA-MM-JJ.']], $body['violations'], $until);
         }
         self::assertSame(0, $this->dayRows());
+    }
 
-        // Le jour même : une fin acceptée, qui ne tombe qu'aujourd'hui.
-        [$id] = $this->repeat(0, $change[0], until: self::TODAY);
-        self::assertSame(self::TODAY, $this->recurrenceRow($id)['until']);
+    /**
+     * Une fin avant le premier jour que la fenêtre accepte se refuse en le nommant, comme la
+     * fenêtre le prévoit (tests/front/day/recurrenceDraft.test.ts).
+     *
+     * @param array<mixed> $case
+     */
+    #[DataProvider('refusedWindows')]
+    public function testUneFinTropTotDesCasPartagesSeRefuse(array $case): void
+    {
+        [$status, $body] = $this->saveWindow($case);
+
+        self::assertSame(422, $status);
+        self::assertSame([['field' => 'recurrence.until', 'message' => self::stringAt($case, 'refusal')]], $body['violations']);
+    }
+
+    /**
+     * Ce qui s'enregistre part du premier jour que la fenêtre prévoit
+     * (tests/front/day/recurrenceDraft.test.ts) : celui de la récurrence du bloc quand seule sa
+     * fin change, ou que rien ne change.
+     *
+     * @param array<mixed> $case
+     */
+    #[DataProvider('acceptedWindows')]
+    public function testLePremierJourDesCasPartagesEstCeluiQueLaFenetrePrevoit(array $case): void
+    {
+        [$status, $day] = $this->saveWindow($case);
+
+        self::assertSame(200, $status, json_encode($day, \JSON_THROW_ON_ERROR));
+        // Ce qui s'enregistre est la seule récurrence qui finit là où la fenêtre l'a dit.
+        $firstDays = $this->connection()->fetchFirstColumn('SELECT first_day FROM recurrence WHERE until = ?', [self::stringAt($case, 'until')]);
+        self::assertSame([self::at($case, 'firstDay')], $firstDays);
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>}>
+     */
+    public static function refusedWindows(): iterable
+    {
+        foreach (self::casesOf('recurrence-rules.json', 'window') as $name => [$case]) {
+            if (\array_key_exists('refusal', $case)) {
+                yield $name => [$case];
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>}>
+     */
+    public static function acceptedWindows(): iterable
+    {
+        foreach (self::casesOf('recurrence-rules.json', 'window') as $name => [$case]) {
+            if (\array_key_exists('firstDay', $case)) {
+                yield $name => [$case];
+            }
+        }
     }
 
     public function testChangerSeulementLaFinGardeLaMemeRecurrence(): void
@@ -552,29 +602,6 @@ final class RecurrenceApiTest extends WebTestCase
         self::assertSame([], $this->skips());
     }
 
-    public function testDepuisUnJourPasseLaFinNeVaPasAvantDemainNiAujourdhui(): void
-    {
-        [$id] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
-        self::mockTime('2026-10-08 08:00:00 Europe/Paris');
-        $version = self::intAt($this->day(self::TODAY), 'version');
-        $daily = [self::work('09:15', '09:30', 'OPS-12', 'Daily')];
-
-        // Seule la fin change : elle va jusqu'à aujourd'hui au moins, où elle s'est posée.
-        [$status, $body] = $this->putRecurrence($version, $daily, self::weekly(until: '2026-10-07'), $id);
-        self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.until', 'message' => 'Choisissez un jour à partir du jeudi 8 octobre.']], $body['violations']);
-        // Le rythme change : la nouvelle part de demain.
-        [$status, $body] = $this->putRecurrence($version, $daily, self::weekly([1, 2], '2026-10-08'), $id);
-        self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.until', 'message' => 'Choisissez un jour à partir du vendredi 9 octobre.']], $body['violations']);
-        self::assertSame(['firstDay' => self::TODAY, 'until' => null, 'posedThrough' => '2026-10-08'], $this->recurrenceRow($id));
-
-        $day = $this->saveRecurrence($version, $daily, self::weekly(until: '2026-10-08'), $id);
-        self::assertSame([['recurrence' => $id, 'before' => null, 'after' => '2026-10-08']], $day['untils']);
-        self::assertSame(['09:15-09:30 OPS-12 « Daily » ↻daily'], self::arrows($day, [$id => 'daily']));
-        self::assertSame(1, $this->recurrenceRows());
-    }
-
     public function testUnBlocQueLeRythmeNeCouvrePasNePortePasLaRecurrence(): void
     {
         // Mardi, pour chaque lundi : la récurrence naît, le bloc n'en est pas une fois.
@@ -907,5 +934,37 @@ final class RecurrenceApiTest extends WebTestCase
         $this->write(1, [self::work('14:00', '14:15', 'SHOP-482')], '2026-10-07');
         self::assertFalse($this->day('2026-10-07')['recurrencesHeld']);
         self::assertSame(2, $this->dayRows(), 'Lire ces jours n\'a rien écrit.');
+    }
+
+    /**
+     * La fenêtre d'un cas partagé : la récurrence du bloc (« linked ») créée le jour du Daily,
+     * puis, aujourd'hui venu, ce que la fenêtre enregistre ce jour-là.
+     *
+     * @param array<mixed> $case
+     *
+     * @return array{int, array<mixed>}
+     */
+    private function saveWindow(array $case): array
+    {
+        $daily = self::work('09:15', '09:30', 'OPS-12', 'Daily');
+        $linked = self::at($case, 'linked');
+        $id = null;
+        if (\is_array($linked)) {
+            $first = self::stringAt($linked, 'firstDay');
+            $until = self::at($linked, 'until');
+            self::assertTrue(null === $until || \is_string($until));
+            self::mockTime($first.' 12:00:00 Europe/Paris');
+            /** @var list<int> $weekdays */
+            $weekdays = self::arrayAt($linked, 'weekdays');
+            [$id] = $this->repeat(0, $daily, $weekdays, $until, $first);
+        }
+        self::mockTime(self::stringAt($case, 'today').' 12:00:00 Europe/Paris');
+        $date = self::stringAt($case, 'date');
+        /** @var list<int> $weekdays */
+        $weekdays = self::arrayAt($case, 'weekdays');
+
+        $rule = self::everyWeeks(self::intAt($case, 'everyWeeks'), $weekdays, self::stringAt($case, 'until'));
+
+        return $this->putRecurrence(self::intAt($this->day($date), 'version'), [$daily], $rule, $id, $date);
     }
 }

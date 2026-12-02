@@ -10,6 +10,8 @@ if (!Encore.isRuntimeEnvironmentConfigured()) {
 Encore.setOutputPath('public/build/')
     .setPublicPath('/build')
     .addEntry('app', './assets/main.tsx')
+    // La page d'erreur du serveur : ses styles seuls, sans le JavaScript de l'application.
+    .addStyleEntry('error', './assets/styles/error-page.css')
     .splitEntryChunks()
     .enableSingleRuntimeChunk()
     .cleanupOutputBeforeBuild()

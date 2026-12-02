@@ -2,13 +2,11 @@ import {
     type KeyboardEvent,
     type MouseEvent,
     type RefObject,
-    useCallback,
     useEffect,
     useEffectEvent,
     useLayoutEffect,
     useRef,
     useState,
-    useSyncExternalStore,
 } from 'react';
 
 import { openMenuAt } from '../components/keyboardMenu';
@@ -18,6 +16,7 @@ import type { FavoriteList, FavoriteOutcome, FavoritesSnapshot, Removed } from '
 import { NO_CHECK, type TicketCheck } from '../jira/useTicketLookup';
 import { firstRefusal, UNSAVED } from '../serverApi';
 import { useReturns } from '../useReturns';
+import { useStore } from '../useStore';
 import { pointedQuarter } from './columnMeasure';
 import { favoriteMessage, notice } from './messages';
 import { startPointerDrag } from './pointerDrag';
@@ -25,7 +24,8 @@ import { setPointerLength } from './pointerLength';
 import { FAVORITE_SHORTCUTS, shortcutOf } from './shortcuts';
 import { ignoreHeldEnter } from './TicketField';
 import { shapeRefusal, TicketSave } from './ticketSave';
-import type { BlockDropTarget, GridEditing } from './useGridEditing';
+import type { BlockDropTarget } from './useGridDrag';
+import type { GridEditing } from './useGridEditing';
 
 /** Le formulaire en tête de liste, ou à la place d'un favori qu'on renomme. */
 export interface FavoriteForm {
@@ -149,10 +149,7 @@ export function useFavorites({
      */
     beforeFormRef: RefObject<(() => Promise<boolean>) | null>;
 }): Favorites {
-    const snapshot = useSyncExternalStore(
-        useCallback((listener: () => void) => list.subscribe(listener), [list]),
-        () => list.current(),
-    );
+    const snapshot = useStore(list);
     const [form, setForm] = useState<FavoriteForm | null>(null);
     const [drag, setDrag] = useState<FavoriteDrag | null>(null);
     const columnRef = useRef<HTMLElement>(null);

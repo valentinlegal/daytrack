@@ -128,7 +128,7 @@
   --veil: rgba(255, 255, 255, .62); /* voile pendant l'envoi sur Jira */
 
   /* Empilement */
-  --z-sel: 3; --z-now: 4; --z-pop: 6; --z-arrow: 7; --z-drag: 8;
+  --z-sel: 3; --z-now: 4; --z-pop: 6; --z-drag: 8;
   --z-recap: 9; /* récapitulatif par-dessus la grille, sous 1280 px */
   --z-toast: 10; /* message en bas de la grille, au-dessus du récapitulatif posé sur elle */
   --z-veil: 12;       /* le voile d'un envoi sur Jira, sur toute la journée */

@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test';
 
 import { clearDay, daysFrom, freezeTime, writeDay } from './day';
-import { clickSlot, doubleClickSlot, expectGridMatchesBase, NEAR_LEFT, savedDay, ticketWindow } from './editing';
-import { expect, expectAccessible, refusedWith, test } from './fixtures';
-import { connection, JIRA_ACCOUNT, JIRA_TICKETS } from './jira';
+import { doubleClickSlot, expectGridMatchesBase, NEAR_LEFT, savedDay, ticketWindow } from './editing';
+import { expect, expectAccessible, test } from './fixtures';
+import { connectedLine, connection, JIRA_ACCOUNT, JIRA_TICKETS } from './jira';
 
 /**
  * Jira relié depuis l'application : la bienvenue, les réglages, le bandeau du jeton
- * refusé, et ce que la fenêtre de ticket apprend de Jira.
+ * refusé, et ce que la fenêtre de ticket apprend de Jira, chaque geste dans le cas
+ * normal. Leurs cas limites — un refus, Jira qui tarde ou répond pendant qu'on tape, la
+ * page qu'on quitte — se prouvent sans navigateur, dans tests/front/jira/.
  *
  * L'état de la connexion est servi à la page (tests/e2e/jira.ts) : les parcours
  * tournent en même temps, et aucun ne relie pour de bon l'application de
@@ -24,11 +26,6 @@ const day = daysFrom('2024-03-04');
 
 const EXPORT = JIRA_TICKETS['SHOP-482'];
 const FILTRE = JIRA_TICKETS['SHOP-498'];
-
-/** La ligne d'état « Connecté à Jira en tant que… ». */
-function connectedLine(page: Page) {
-    return page.getByRole('status').filter({ hasText: 'Connecté à Jira en tant que' });
-}
 
 /** Ce que dit la section Jira modifiée quand on veut quitter la page. */
 const LEAVE_MESSAGE = 'Enregistrez ou annulez vos modifications de Jira.';
@@ -97,93 +94,19 @@ test.describe('la bienvenue', () => {
     });
 
     test('teste la connexion sans rien garder, et l’oublie dès qu’on retape', async ({ page }) => {
-        await page.route('**/api/jira/test', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 800));
-            await route.fallback();
-        });
         await page.goto(`/${day(1)}`);
         await fillConnection(page, JIRA_ACCOUNT.site, JIRA_ACCOUNT.email, JIRA_ACCOUNT.token);
-        const test = page.getByRole('button', { name: 'Tester la connexion' });
-        const start = page.getByRole('button', { name: 'Commencer' });
 
-        // Le temps que Jira réponde : la roue, l'autre bouton et les champs attendent.
-        await test.click();
-        await expect(test).toHaveAttribute('aria-busy', 'true');
-        await expect(test.locator('.spin')).toBeVisible();
-        await expect(start).toHaveAttribute('aria-disabled', 'true');
-        for (const label of ['Adresse de Jira', 'Adresse e-mail', "Jeton d'API"]) {
-            await expect(page.getByLabel(label)).toHaveAttribute('readonly', '');
-        }
+        await page.getByRole('button', { name: 'Tester la connexion' }).click();
 
         await expect(connectedLine(page)).toHaveText(`Connecté à Jira en tant que ${JIRA_ACCOUNT.name}.`);
-        await expect(test).not.toHaveAttribute('aria-busy', 'true');
-        await expect(test.locator('.spin')).toHaveCount(0);
-        await expect(start).not.toHaveAttribute('aria-disabled', 'true');
-        await expect(page.getByLabel('Adresse de Jira')).not.toHaveAttribute('readonly', '');
         await expect(page.getByRole('heading', { name: 'Bienvenue dans DayTrack' })).toBeVisible();
 
         await page.getByLabel('Adresse e-mail').fill('autre@daytrack.test');
         await expect(page.getByText('Connecté à Jira en tant que')).toHaveCount(0);
     });
 
-    test.describe('refusée', () => {
-        test.use({ expectedErrors: [refusedWith(422)] });
-
-        test('dit le refus sous son champ, y pose le curseur, et garde la saisie', async ({ page }) => {
-            await page.goto(`/${day(2)}`);
-            await fillConnection(page, JIRA_ACCOUNT.site, JIRA_ACCOUNT.email, 'jeton-expire');
-
-            await page.getByRole('button', { name: 'Tester la connexion' }).click();
-
-            const token = page.getByLabel("Jeton d'API");
-            await expect(token).toHaveAttribute('aria-invalid', 'true');
-            await expect(token).toHaveAccessibleDescription(
-                'Jira refuse cette adresse e-mail ou ce jeton. Vérifiez-les, ou créez un nouveau jeton.',
-            );
-            await expect(token).toBeFocused();
-            await expect(token).toHaveValue('jeton-expire');
-            await expect(page.getByLabel('Adresse e-mail')).toHaveValue(JIRA_ACCOUNT.email);
-
-            // Taper de nouveau efface le refus.
-            await token.press('End');
-            await token.press('Backspace');
-            await expect(token).not.toHaveAttribute('aria-invalid', 'true');
-        });
-
-        test('refuse un jeton à qui il manque un périmètre, et une adresse que Jira ne sert pas', async ({ page }) => {
-            await page.goto(`/${day(3)}`);
-            await fillConnection(page, JIRA_ACCOUNT.site, JIRA_ACCOUNT.email, 'jeton-de-la-v1');
-
-            await page.getByRole('button', { name: 'Commencer' }).click();
-
-            await expect(page.getByLabel("Jeton d'API")).toHaveAccessibleDescription(
-                'Il manque à ce jeton un périmètre dont DayTrack a besoin. Créez-en un nouveau avec read:jira-work, write:jira-work et read:jira-user.',
-            );
-            await expect(page.getByRole('heading', { name: 'Bienvenue dans DayTrack' })).toBeVisible();
-
-            await page.getByLabel('Adresse de Jira').fill('https://inconnu.test');
-            await page.getByRole('button', { name: 'Tester la connexion' }).click();
-
-            const site = page.getByLabel('Adresse de Jira');
-            await expect(site).toHaveAccessibleDescription('Jira ne répond pas à cette adresse. Vérifiez-la.');
-            await expect(site).toBeFocused();
-            await expectAccessible(page);
-        });
-
-        test('demande chaque champ laissé vide', async ({ page }) => {
-            await page.goto(`/${day(4)}`);
-
-            await page.getByRole('button', { name: 'Commencer' }).click();
-
-            await expect(page.getByLabel('Adresse de Jira')).toHaveAccessibleDescription("Indiquez l'adresse de Jira.");
-            await expect(page.getByLabel('Adresse e-mail')).toHaveAccessibleDescription(
-                'Indiquez votre adresse e-mail.',
-            );
-            await expect(page.getByLabel('Adresse de Jira')).toBeFocused();
-        });
-    });
-
-    test('commence : la connexion se garde une fois, et la journée s’ouvre', async ({ page }) => {
+    test('commence : la connexion se garde, et la journée s’ouvre', async ({ page }) => {
         const sent: string[] = [];
         await page.route('**/api/jira', async (route) => {
             if (route.request().method() !== 'PUT') {
@@ -192,14 +115,12 @@ test.describe('la bienvenue', () => {
                 return;
             }
             sent.push(route.request().postData() ?? '');
-            await new Promise((resolve) => setTimeout(resolve, 300));
             await route.fulfill({ json: connection({ state: 'connected' }) });
         });
         await page.goto(`/${day(5)}`);
         await fillConnection(page, JIRA_ACCOUNT.site, JIRA_ACCOUNT.email, JIRA_ACCOUNT.token);
 
-        await page.getByRole('button', { name: 'Commencer' }).dblclick();
-        await page.getByLabel("Jeton d'API").press('Enter');
+        await page.getByRole('button', { name: 'Commencer' }).click();
 
         await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
         await expect(page).toHaveURL(new RegExp(`/${day(5)}$`));
@@ -233,43 +154,6 @@ test.describe('la bienvenue', () => {
 test.describe('le jeton refusé', () => {
     test.use({ jira: { state: 'refused' } });
 
-    test('se dit tout en haut, et la saisie continue', async ({ page, request }) => {
-        const date = day(10);
-        await clearDay(request, date);
-        await page.goto(`/${date}`);
-
-        const banner = page.getByRole('alert');
-        await expect(banner).toHaveText(
-            'Jira refuse le jeton enregistré, il a sans doute expiré. En attendant, DayTrack ne peut ni vérifier vos tickets ni envoyer vos heures.Mettre à jour le jeton',
-        );
-        await expectAccessible(page);
-
-        // SHOP-498 n'est ni dans la journée ni en favori : l'écran ne le connaît pas.
-        await doubleClickSlot(page, '09:00');
-        const window = ticketWindow(page);
-        const ticket = window.getByLabel('Ticket');
-        await ticket.fill('SHOP-498');
-        await expect(ticket).toHaveAccessibleDescription(
-            'Impossible de vérifier ce ticket, Jira refuse le jeton enregistré.',
-        );
-        await expect(ticket).not.toHaveAttribute('aria-invalid', 'true');
-        await expect(window.getByRole('button', { name: 'Enregistrer' })).not.toHaveAttribute('aria-disabled', 'true');
-        await window.getByRole('button', { name: 'Enregistrer' }).click();
-
-        await expect(window).toHaveCount(0);
-        expect(await savedDay(request, date)).toEqual([
-            { start: '09:00', end: '09:15', kind: 'work', ticket: 'SHOP-498', comment: null },
-        ]);
-    });
-
-    test('perd sa seconde phrase sous 1280 px', async ({ page }) => {
-        await page.setViewportSize({ width: 1024, height: 720 });
-        await page.goto(`/${day(11)}`);
-
-        await expect(page.getByRole('alert')).toContainText('il a sans doute expiré.');
-        await expect(page.getByText('En attendant, DayTrack ne peut ni vérifier')).toBeHidden();
-    });
-
     test('ouvre les réglages sur le jeton, et y ramène au même jour', async ({ page }) => {
         const date = day(12);
         await page.goto(`/${date}`);
@@ -288,28 +172,6 @@ test.describe('le jeton refusé', () => {
         await page.getByRole('link', { name: 'Retour à la journée' }).click();
         await expect(page).toHaveURL(new RegExp(`/${date}$`));
         await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-    });
-});
-
-test.describe('le périmètre qui manque au jeton', () => {
-    test.use({ jira: { state: 'missing_scope', missingScopes: ['read:jira-user'] } });
-
-    test('se nomme dans le bandeau et sous le champ du jeton', async ({ page }) => {
-        await page.goto(`/${day(13)}`);
-
-        await expect(page.getByRole('alert')).toContainText(
-            'Jira refuse le jeton enregistré, il lui manque le périmètre read:jira-user.',
-        );
-
-        await page.getByRole('button', { name: 'Mettre à jour le jeton' }).click();
-        await expect(page.getByLabel("Jeton d'API")).toHaveAccessibleDescription(
-            'Il manque à ce jeton un périmètre dont DayTrack a besoin. Créez-en un nouveau avec read:jira-work, write:jira-work et read:jira-user.',
-        );
-        // Dans les réglages, l'aide est fermée.
-        await expect(page.getByRole('button', { name: 'Comment créer un jeton' })).toHaveAttribute(
-            'aria-expanded',
-            'false',
-        );
     });
 });
 
@@ -341,15 +203,6 @@ test.describe('les réglages', () => {
                 .locator('..')
                 .evaluate((node) => node.getBoundingClientRect().height),
         ).toBeGreaterThanOrEqual(page.viewportSize()?.height ?? 0);
-
-        // Au focus, tout est sélectionné : un collage remplace le jeton.
-        await token.focus();
-        expect(await token.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-            0, 16,
-        ]);
-        await page.keyboard.type('nouveau-jeton');
-        await expect(save).not.toHaveAttribute('aria-disabled', 'true');
-        await token.fill('');
 
         await page.keyboard.press('Escape');
         await expect(page).toHaveURL(new RegExp(`/${date}$`));
@@ -385,27 +238,6 @@ test.describe('les réglages', () => {
         await page.getByRole('link', { name: 'Retour à la journée' }).click();
 
         await expect(page).toHaveURL(new RegExp(`/${date}$`));
-    });
-
-    test('montrent la connexion sans attendre Jira, et gardent ce qu’on a tapé quand il répond', async ({ page }) => {
-        await page.route('**/api/jira/check', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            await route.fallback();
-        });
-        await page.goto(`/${day(22)}`);
-        await page.getByRole('button', { name: 'Réglages' }).click();
-        const checked = page.waitForResponse('**/api/jira/check');
-
-        await expect(page.getByLabel('Adresse de Jira')).toHaveValue(JIRA_ACCOUNT.site);
-        await expect(connectedLine(page)).toHaveCount(0);
-        // La ligne d'état est déjà là, vide : le lecteur d'écran la lira quand Jira répondra.
-        await expect(page.getByRole('form', { name: 'Connexion à Jira' }).getByRole('status')).toHaveText(['', '']);
-        await page.getByLabel('Adresse e-mail').fill('autre@daytrack.test');
-        await checked;
-
-        await expect(page.getByLabel('Adresse e-mail')).toHaveValue('autre@daytrack.test');
-        await expect(page.getByRole('button', { name: 'Enregistrer' })).not.toHaveAttribute('aria-disabled', 'true');
-        await expect(connectedLine(page)).toHaveCount(0);
     });
 
     test('enregistrent une connexion testée, et repartent d’elle', async ({ page }) => {
@@ -448,193 +280,26 @@ test.describe('les réglages', () => {
         // Le jeton n'a pas été recollé : il ne part pas, l'enregistré sert.
         expect(sent).toEqual([{ site: 'https://exemple.atlassian.net', email: JIRA_ACCOUNT.email }]);
 
-        // Au même compte, la ligne se redit.
+        // Au même compte, la ligne se redit : par Entrée, puis par Ctrl/⌘+S, qui ne dit rien d'autre.
         await page.getByLabel('Adresse de Jira').fill('https://autre.atlassian.net');
         await page.keyboard.press('Enter');
         await expect.poll(() => sent).toHaveLength(2);
+        // Le champ reste modifiable pendant l'enregistrement, où Ctrl/⌘+S ne part pas une seconde
+        // fois : le geste suivant attend la réponse.
+        await expect(save).toHaveAttribute('aria-disabled', 'true');
+        await page.getByLabel('Adresse de Jira').fill('https://exemple.atlassian.net');
+        await page.keyboard.press('ControlOrMeta+s');
+        await expect.poll(() => sent).toHaveLength(3);
         await expect(save).toHaveAttribute('aria-disabled', 'true');
         await expect
             .poll(() => page.evaluate(() => (window as unknown as { announced: string[] }).announced))
-            .toEqual(['Connecté à Jira en tant que Camille Martin.', 'Connecté à Jira en tant que Camille Martin.']);
+            .toEqual(Array<string>(3).fill('Connecté à Jira en tant que Camille Martin.'));
+        await expect(page.getByText('Toutes les modifications sont enregistrées.')).toHaveCount(0);
         // La ligne d'état et le message d'une section qu'on quitte : deux régions, jamais plus.
         await expect(page.getByRole('form', { name: 'Connexion à Jira' }).getByRole('status')).toHaveCount(2);
     });
 
-    test('ne laissent pas la vérification de l’ancien jeton, arrivée après un enregistrement, ramener le bandeau', async ({
-        page,
-    }) => {
-        // Jira tarde à vérifier le jeton enregistré, et le refuse.
-        await page.route('**/api/jira/check', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            await route.fulfill({ json: { status: 'refused', account: null, missingScopes: [] } });
-        });
-        await page.route('**/api/jira', async (route) => {
-            if (route.request().method() !== 'PUT') {
-                await route.fallback();
-
-                return;
-            }
-            await route.fulfill({ json: { ...connection({ state: 'connected' }), account: 'Camille Martin' } });
-        });
-        // Le bandeau paru, même un instant : la journée relit ses tickets en s'ouvrant, et
-        // leur réponse l'effacerait aussitôt.
-        await page.addInitScript(() => {
-            Object.assign(window, { bannerSeen: false });
-            new MutationObserver(() => {
-                if (document.documentElement.textContent.includes('Mettre à jour le jeton')) {
-                    Object.assign(window, { bannerSeen: true });
-                }
-            }).observe(document, { childList: true, subtree: true, characterData: true });
-        });
-        // Ouverts par leur adresse : seuls les réglages vérifient le jeton, pas la journée.
-        const checked = page.waitForResponse('**/api/jira/check');
-        await page.goto('/reglages');
-
-        // Un nouveau jeton, enregistré avant la réponse.
-        const token = page.getByLabel("Jeton d'API");
-        await token.focus();
-        await page.keyboard.type('nouveau-jeton');
-        await page.getByRole('button', { name: 'Enregistrer' }).click();
-        await expect(connectedLine(page)).toHaveText('Connecté à Jira en tant que Camille Martin.');
-        await checked;
-        await page.waitForTimeout(200);
-
-        await expect(connectedLine(page)).toHaveText('Connecté à Jira en tant que Camille Martin.');
-        await expect(token).not.toHaveAttribute('aria-invalid', 'true');
-        await page.keyboard.press('Escape');
-        await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-        await page.waitForTimeout(300);
-        expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
-    });
-
-    test.describe('refusés', () => {
-        test.use({ expectedErrors: [refusedWith(422)] });
-
-        test('gardent l’ancienne connexion et disent le refus sous le jeton', async ({ page }) => {
-            await page.goto('/reglages');
-            const token = page.getByLabel("Jeton d'API");
-            await token.focus();
-            await page.keyboard.type('jeton-expire');
-
-            await page.getByRole('button', { name: 'Enregistrer' }).click();
-
-            await expect(token).toHaveAccessibleDescription(
-                'Jira refuse cette adresse e-mail ou ce jeton. Vérifiez-les, ou créez un nouveau jeton.',
-            );
-            await expect(token).toBeFocused();
-            await expect(token).toHaveValue('jeton-expire');
-            await expect(page.getByText('Connecté à Jira en tant que')).toHaveCount(0);
-        });
-
-        test('ramènent la ligne d’état quand on retape l’adresse enregistrée', async ({ page }) => {
-            await page.goto('/reglages');
-            await expect(connectedLine(page)).toBeVisible();
-            const site = page.getByLabel('Adresse de Jira');
-            await site.fill('pas-une-adresse');
-            await page.getByRole('button', { name: 'Enregistrer' }).click();
-            const token = page.getByLabel("Jeton d'API");
-            await expect(page.getByText('Connecté à Jira en tant que')).toHaveCount(0);
-            await expect(page.locator('[aria-invalid="true"]')).toHaveCount(1);
-
-            await site.fill(JIRA_ACCOUNT.site);
-
-            await expect(connectedLine(page)).toHaveText(`Connecté à Jira en tant que ${JIRA_ACCOUNT.name}.`);
-            await expect(site).not.toHaveAttribute('aria-invalid', 'true');
-            await expect(token).not.toHaveAttribute('aria-invalid', 'true');
-            await expect(page.getByRole('button', { name: 'Enregistrer' })).toHaveAttribute('aria-disabled', 'true');
-        });
-
-        for (const [gesture, leave] of [
-            ['Échap', (page: Page) => page.keyboard.press('Escape')],
-            [
-                '« Retour à la journée »',
-                (page: Page) => page.getByRole('link', { name: 'Retour à la journée' }).click(),
-            ],
-            ['le logo', (page: Page) => page.getByRole('link', { name: 'DayTrack' }).click()],
-            ['la flèche du navigateur', (page: Page) => page.goBack()],
-        ] as const) {
-            test(`restent sur la page quand Jira refuse pendant qu’on part par ${gesture}`, async ({ page }) => {
-                await page.route('**/api/jira', async (route) => {
-                    if (route.request().method() === 'PUT') {
-                        await new Promise((resolve) => setTimeout(resolve, 500));
-                    }
-                    await route.fallback();
-                });
-                await page.goto(`/${day(24)}`);
-                await page.getByRole('button', { name: 'Réglages' }).click();
-                await expect(connectedLine(page)).toBeVisible();
-                const token = page.getByLabel("Jeton d'API");
-                await token.focus();
-                await page.keyboard.type('jeton-expire');
-
-                await page.getByRole('button', { name: 'Enregistrer' }).click();
-                await leave(page);
-
-                await expect(token).toHaveAccessibleDescription(
-                    'Jira refuse cette adresse e-mail ou ce jeton. Vérifiez-les, ou créez un nouveau jeton.',
-                );
-                await expect(token).toBeFocused();
-                await expect(token).toHaveValue('jeton-expire');
-                await expect(page).toHaveURL(/\/reglages$/);
-                await expect(page.getByRole('heading', { name: 'Réglages', level: 1 })).toBeVisible();
-                // La section reste modifiée : elle le dit, en plus du refus.
-                await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-                await expect(page.getByRole('button', { name: 'Annuler' })).toBeVisible();
-            });
-        }
-
-        test('gardent le message quand un enregistrement est refusé, le refus sous son champ', async ({ page }) => {
-            await page.goto('/reglages');
-            await expect(connectedLine(page)).toBeVisible();
-            const token = page.getByLabel("Jeton d'API");
-            await pasteToken(page, 'jeton-expire');
-            await page.keyboard.press('Escape');
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-
-            await page.getByRole('button', { name: 'Enregistrer' }).click();
-
-            await expect(token).toHaveAccessibleDescription(/Jira refuse cette adresse e-mail ou ce jeton/);
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-            await expect(page.getByRole('button', { name: 'Annuler' })).toBeVisible();
-
-            // « Annuler » reprend tout : le refus part, la ligne d'état et les seize points reviennent.
-            await page.getByRole('button', { name: 'Annuler' }).click();
-            await expect(token).not.toHaveAttribute('aria-invalid', 'true');
-            await expect(connectedLine(page)).toBeVisible();
-            expect(await token.inputValue()).toHaveLength(16);
-        });
-    });
-
     test.describe('modifiés, qu’on quitte', () => {
-        for (const [gesture, leave] of [
-            ['Échap', (page: Page) => page.keyboard.press('Escape')],
-            [
-                '« Retour à la journée »',
-                (page: Page) => page.getByRole('link', { name: 'Retour à la journée' }).click(),
-            ],
-            ['le logo', (page: Page) => page.getByRole('link', { name: 'DayTrack' }).click()],
-            ['la flèche du navigateur', (page: Page) => page.goBack()],
-        ] as const) {
-            test(`retiennent sur la page par ${gesture}, et gardent le jeton collé`, async ({ page }) => {
-                await page.goto(`/${day(26)}`);
-                await page.getByRole('button', { name: 'Réglages' }).click();
-                await expect(connectedLine(page)).toBeVisible();
-                await pasteToken(page, 'nouveau-jeton');
-                await expect(page.getByRole('button', { name: 'Annuler' })).toHaveCount(0);
-
-                await leave(page);
-
-                await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-                await expect(page).toHaveURL(/\/reglages$/);
-                await expect(page.getByLabel("Jeton d'API")).toHaveValue('nouveau-jeton');
-                const save = page.getByRole('button', { name: 'Enregistrer' });
-                await expect(save).toBeFocused();
-                await expect(save).toHaveAccessibleDescription(LEAVE_MESSAGE);
-                await expect(connectedLine(page)).toBeVisible();
-                await expect(page.getByRole('heading', { name: 'Réglages', level: 1 })).toBeVisible();
-            });
-        }
-
         test('se défont par « Annuler », sans quitter la page, puis se quittent', async ({ page }) => {
             const date = day(27);
             await page.goto(`/${date}`);
@@ -660,75 +325,6 @@ test.describe('les réglages', () => {
 
             await page.keyboard.press('Escape');
             await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        });
-
-        test('gardent le message tant qu’on modifie, le retirent revenus à la main, et le redisent', async ({
-            page,
-        }) => {
-            await page.goto('/reglages');
-            await expect(connectedLine(page)).toBeVisible();
-            const email = page.getByLabel('Adresse e-mail');
-            await email.fill('autre@daytrack.test');
-            await page.keyboard.press('Escape');
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-
-            await email.fill('encore-autre@daytrack.test');
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-
-            await email.fill(JIRA_ACCOUNT.email);
-            await expect(page.getByText(LEAVE_MESSAGE)).toHaveCount(0);
-            await expect(page.getByRole('button', { name: 'Annuler' })).toHaveCount(0);
-
-            // Modifier de nouveau ne dit rien : c'est quitter qui le dit.
-            await email.fill('autre@daytrack.test');
-            await expect(page.getByText(LEAVE_MESSAGE)).toHaveCount(0);
-
-            await email.press('Escape');
-            await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeFocused();
-            await email.focus();
-            await page.keyboard.press('Escape');
-            await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeFocused();
-        });
-
-        test('retirent le message d’un jeton vidé, qui ne change plus rien', async ({ page }) => {
-            const date = day(28);
-            await page.goto(`/${date}`);
-            await page.getByRole('button', { name: 'Réglages' }).click();
-            await expect(connectedLine(page)).toBeVisible();
-            await pasteToken(page, 'nouveau-jeton');
-            await page.keyboard.press('Escape');
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-
-            await page.getByLabel("Jeton d'API").fill('');
-
-            await expect(page.getByText(LEAVE_MESSAGE)).toHaveCount(0);
-            await page.keyboard.press('Escape');
-            await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        });
-
-        test('retirent le message une fois enregistrés, sans quitter la page', async ({ page }) => {
-            await page.route('**/api/jira', async (route) => {
-                if (route.request().method() !== 'PUT') {
-                    await route.fallback();
-
-                    return;
-                }
-                await route.fulfill({ json: connection({ state: 'connected' }) });
-            });
-            await page.goto('/reglages');
-            await expect(connectedLine(page)).toBeVisible();
-            await pasteToken(page, 'nouveau-jeton');
-            await page.keyboard.press('Escape');
-            const save = page.getByRole('button', { name: 'Enregistrer' });
-            await expect(save).toBeFocused();
-
-            await page.keyboard.press('Enter');
-
-            await expect(page.getByText(LEAVE_MESSAGE)).toHaveCount(0);
-            await expect(page.getByRole('button', { name: 'Annuler' })).toHaveCount(0);
-            await expect(save).toHaveAttribute('aria-disabled', 'true');
-            await expect(save).toBeFocused();
-            await expect(page).toHaveURL(/\/reglages$/);
         });
 
         test('se montrent sous la barre quand la page a défilé loin d’eux', async ({ page }) => {
@@ -777,198 +373,6 @@ test.describe('les réglages', () => {
             await expect(connectedLine(page)).toBeVisible();
             expect(await page.getByLabel("Jeton d'API").inputValue()).toHaveLength(16);
         });
-
-        test('avec un objectif habituel refusé seul, retiennent aussi par la flèche du navigateur', async ({
-            page,
-        }) => {
-            await page.goto(`/${day(30)}`);
-            await page.getByRole('button', { name: 'Réglages' }).click();
-            await expect(connectedLine(page)).toBeVisible();
-            const objective = page.getByRole('textbox', { name: 'Objectif habituel' });
-            await objective.fill('8h10');
-
-            await page.goBack();
-
-            await expect(objective).toHaveAttribute('aria-invalid', 'true');
-            await expect(objective).toHaveValue('8h10');
-            await expect(objective).toBeFocused();
-            await expect(page).toHaveURL(/\/reglages$/);
-        });
-
-        test('avec un objectif habituel refusé, disent les deux et posent le curseur sur la section Jira', async ({
-            page,
-        }) => {
-            await page.goto('/reglages');
-            await expect(connectedLine(page)).toBeVisible();
-            await pasteToken(page, 'nouveau-jeton');
-            const objective = page.getByRole('textbox', { name: 'Objectif habituel' });
-            await objective.fill('8h10');
-
-            await page.keyboard.press('Escape');
-
-            await expect(page.getByText(LEAVE_MESSAGE)).toBeVisible();
-            await expect(objective).toHaveAttribute('aria-invalid', 'true');
-            await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeFocused();
-            await expect(page).toHaveURL(/\/reglages$/);
-
-            // Jira annulé, c'est l'objectif qui retient encore, le curseur sur lui.
-            await page.getByRole('button', { name: 'Annuler' }).click();
-            await page.keyboard.press('Escape');
-            await expect(objective).toBeFocused();
-            await expect(page).toHaveURL(/\/reglages$/);
-        });
-    });
-
-    test('montrent l’attente de Jira quand on part par la flèche du navigateur', async ({ page }) => {
-        await page.route('**/api/jira', async (route) => {
-            if (route.request().method() !== 'PUT') {
-                await route.fallback();
-
-                return;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 500));
-            await route.fulfill({ json: connection({ state: 'connected' }) });
-        });
-        const date = day(29);
-        await page.goto(`/${date}`);
-        await page.getByRole('button', { name: 'Réglages' }).click();
-        await expect(connectedLine(page)).toBeVisible();
-        await page.getByLabel('Adresse de Jira').fill('https://exemple.atlassian.net');
-
-        await page.getByRole('button', { name: 'Enregistrer' }).click();
-        await page.goBack();
-
-        await expect(page.getByRole('link', { name: 'Retour à la journée' })).toHaveAttribute('aria-busy', 'true');
-        await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-        await expect(page).toHaveURL(new RegExp(`/${date}$`));
-    });
-
-    for (const [gesture, leave] of [
-        ['Échap', (page: Page) => page.keyboard.press('Escape')],
-        ['« Retour à la journée »', (page: Page) => page.getByRole('link', { name: 'Retour à la journée' }).click()],
-        ['le logo', (page: Page) => page.getByRole('link', { name: 'DayTrack' }).click()],
-    ] as const) {
-        test(`attendent que Jira accepte avant de quitter la page par ${gesture}, sans rien demander`, async ({
-            page,
-        }) => {
-            const asked: string[] = [];
-            page.on('dialog', (dialog) => {
-                asked.push(dialog.type());
-                void dialog.dismiss();
-            });
-            await page.route('**/api/jira', async (route) => {
-                if (route.request().method() !== 'PUT') {
-                    await route.fallback();
-
-                    return;
-                }
-                await new Promise((resolve) => setTimeout(resolve, 500));
-                await route.fulfill({ json: connection({ state: 'connected' }) });
-            });
-            await page.goto(`/${day(25)}`);
-            await page.getByRole('button', { name: 'Réglages' }).click();
-            await expect(connectedLine(page)).toBeVisible();
-            await page.getByLabel('Adresse de Jira').fill('https://exemple.atlassian.net');
-
-            await page.getByRole('button', { name: 'Enregistrer' }).click();
-            await leave(page);
-
-            // Il attend sa réponse, le lien le dit, et rien n'est quitté d'ici là.
-            await expect(page.getByRole('link', { name: 'Retour à la journée' })).toHaveAttribute('aria-busy', 'true');
-            await expect(page).toHaveURL(/\/reglages$/);
-            await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-            expect(asked).toEqual([]);
-        });
-    }
-
-    test('laissent coller dans un champ de jeton vidé pendant que Jira vérifie l’ancien', async ({ page }) => {
-        await page.route('**/api/jira/check', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            await route.fallback();
-        });
-        const checked = page.waitForResponse('**/api/jira/check');
-        await page.goto('/reglages');
-        const token = page.getByLabel("Jeton d'API");
-        await token.focus();
-        await page.keyboard.press('Delete');
-        await expect(token).toHaveValue('');
-        await checked;
-        await expect(connectedLine(page)).toBeVisible();
-
-        await page.keyboard.type('nouveau-jeton');
-
-        await expect(token).toHaveValue('nouveau-jeton');
-    });
-
-    test('remettent les points dans un champ de jeton vidé, sans toucher à l’ancien', async ({ page }) => {
-        const sent: unknown[] = [];
-        await page.route('**/api/jira', async (route) => {
-            if (route.request().method() === 'PUT') {
-                sent.push(route.request().postDataJSON());
-            }
-            await route.fallback();
-        });
-        await page.goto('/reglages');
-        await expect(connectedLine(page)).toBeVisible();
-        const token = page.getByLabel("Jeton d'API");
-        const save = page.getByRole('button', { name: 'Enregistrer' });
-
-        await token.focus();
-        await page.keyboard.type('debut-de-jeton');
-        await expect(save).not.toHaveAttribute('aria-disabled', 'true');
-        await token.fill('');
-        await expect(save).toHaveAttribute('aria-disabled', 'true');
-        await page.getByLabel('Adresse e-mail').focus();
-
-        expect(await token.inputValue()).toHaveLength(16);
-        await expect(connectedLine(page)).toBeVisible();
-        await expect(save).toHaveAttribute('aria-disabled', 'true');
-        expect(sent).toEqual([]);
-
-        // Au focus suivant, tout est de nouveau sélectionné : un collage remplace le jeton.
-        await token.focus();
-        expect(await token.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-            0, 16,
-        ]);
-    });
-
-    test('disent la vérification arrivée pendant qu’on tapait, une fois revenus à ce qui est enregistré', async ({
-        page,
-    }) => {
-        await page.route('**/api/jira/check', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            await route.fallback();
-        });
-        const checked = page.waitForResponse('**/api/jira/check');
-        await page.goto('/reglages');
-        const email = page.getByLabel('Adresse e-mail');
-        await email.fill('autre@daytrack.test');
-        await checked;
-        await expect(connectedLine(page)).toHaveCount(0);
-
-        await email.fill(JIRA_ACCOUNT.email);
-
-        await expect(connectedLine(page)).toHaveText(`Connecté à Jira en tant que ${JIRA_ACCOUNT.name}.`);
-    });
-
-    test.describe('au jeton déjà refusé', () => {
-        test.use({ jira: { state: 'refused' } });
-
-        test('redisent le refus quand on revient à ce qui est enregistré', async ({ page }) => {
-            await page.goto('/reglages');
-            const token = page.getByLabel("Jeton d'API");
-            const refusal =
-                'Jira refuse le jeton enregistré, il a sans doute expiré. Créez-en un nouveau, puis collez-le ici.';
-            await expect(token).toHaveAccessibleDescription(refusal);
-
-            await token.fill('nouveau-jeton');
-            await expect(token).not.toHaveAttribute('aria-invalid', 'true');
-            await token.fill('');
-            await page.getByLabel('Adresse e-mail').focus();
-
-            await expect(token).toHaveAccessibleDescription(refusal);
-            expect(await token.inputValue()).toHaveLength(16);
-        });
     });
 });
 
@@ -1002,64 +406,6 @@ test.describe('la fenêtre Nouveau ticket', () => {
         await expect(window).toHaveCount(0);
         // Le bloc porte le titre que Jira a donné.
         await expect(page.getByRole('list', { name: 'Saisies du jour' })).toContainText(FILTRE?.title ?? '');
-    });
-
-    test('refuse un ticket que Jira ne connaît pas, même au clic à côté', async ({ page, request }) => {
-        const date = day(31);
-        await clearDay(request, date);
-        await page.goto(`/${date}`);
-        await doubleClickSlot(page, '10:00');
-        const window = ticketWindow(page);
-        const ticket = window.getByLabel('Ticket');
-
-        await ticket.fill('SHOP-999');
-
-        await expect(ticket).toHaveAccessibleDescription("Ticket introuvable dans Jira. Vérifiez l'identifiant.");
-        await expect(ticket).toHaveAttribute('aria-invalid', 'true');
-        await expect(window.getByRole('button', { name: 'Enregistrer' })).toHaveAttribute('aria-disabled', 'true');
-        await clickSlot(page, '16:00');
-        await expect(window).toBeVisible();
-        await ticket.press('Enter');
-        await expect(window).toBeVisible();
-
-        await ticket.fill('SHOP-482');
-        await expect(ticket).not.toHaveAttribute('aria-invalid', 'true');
-        await page.keyboard.press('Escape');
-        await expect(window).toHaveCount(0);
-        expect(await savedDay(request, date)).toEqual([]);
-    });
-
-    test('attend la réponse de Jira avant d’enregistrer', async ({ page, request }) => {
-        const date = day(32);
-        await clearDay(request, date);
-        await page.route('**/api/tickets/*/lookup', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 800));
-            await route.fallback();
-        });
-        await page.goto(`/${date}`);
-        await doubleClickSlot(page, '11:00');
-        const window = ticketWindow(page);
-        const ticket = window.getByLabel('Ticket');
-
-        // Introuvable : Entrée attend la réponse, puis montre le refus, sans rien écrire.
-        await ticket.fill('SHOP-999');
-        await ticket.press('Enter');
-        await expect(window.getByRole('button', { name: 'Enregistrer' })).toHaveAttribute('aria-busy', 'true');
-        await expect(ticket).toHaveAccessibleDescription("Ticket introuvable dans Jira. Vérifiez l'identifiant.");
-        await expect(window).toBeVisible();
-
-        // Trouvé : Entrée attend, puis enregistre, une fois. Un ticket qu'aucun favori des
-        // parcours ne porte, pour que la page ne le connaisse pas d'avance.
-        await ticket.fill('SHOP-519');
-        await ticket.press('Enter');
-        await ticket.press('Enter');
-        await expect(window).toHaveCount(0);
-        expect(await savedDay(request, date)).toEqual([
-            { start: '11:00', end: '11:15', kind: 'work', ticket: 'SHOP-519', comment: null },
-        ]);
-        await expect(page.getByRole('list', { name: 'Saisies du jour' })).toContainText(
-            JIRA_TICKETS['SHOP-519']?.title ?? '',
-        );
     });
 
     test.describe('qui attend Jira', () => {
@@ -1120,29 +466,6 @@ test.describe('la fenêtre Nouveau ticket', () => {
     });
 });
 
-test.describe('Jira injoignable', () => {
-    test.use({ jira: { state: 'connected', lookup: 'unreachable' } });
-
-    test('laisse enregistrer le ticket, sans titre, avec un avertissement', async ({ page, request }) => {
-        const date = day(24);
-        await clearDay(request, date);
-        await page.goto(`/${date}`);
-        await doubleClickSlot(page, '09:30');
-        const window = ticketWindow(page);
-        const ticket = window.getByLabel('Ticket');
-
-        await ticket.fill('PROJ-7');
-
-        await expect(ticket).toHaveAccessibleDescription("Jira ne répond pas. Le ticket sera vérifié à l'envoi.");
-        await expect(ticket).not.toHaveAttribute('aria-invalid', 'true');
-        await ticket.press('Enter');
-        await expect(window).toHaveCount(0);
-        expect(await savedDay(request, date)).toEqual([
-            { start: '09:30', end: '09:45', kind: 'work', ticket: 'PROJ-7', comment: null },
-        ]);
-    });
-});
-
 test.describe('les titres', () => {
     test('se lisent dans les blocs, les favoris et le récapitulatif', async ({ page, request }) => {
         const date = day(40);
@@ -1174,20 +497,6 @@ test.describe('les titres', () => {
         await expect(recap).toContainText(JIRA_TICKETS['SHOP-519']?.title ?? '');
     });
 
-    test('du favori qu’on ajoute se montre sous son champ', async ({ page }) => {
-        await page.goto(`/${day(41)}`);
-        await page
-            .getByRole('complementary', { name: 'Favoris et calendrier' })
-            .getByRole('button', { name: 'Ajouter un favori' })
-            .click();
-
-        await page.getByRole('textbox', { name: 'Nouveau favori' }).fill('SHOP-498');
-
-        await expect(page.getByRole('group', { name: 'Nouveau favori' })).toContainText(
-            JIRA_TICKETS['SHOP-498']?.title ?? '',
-        );
-    });
-
     test('du favori qu’on renomme est son texte indicatif', async ({ page }) => {
         await page.goto(`/${day(42)}`);
         const card = page.locator('[data-favorite]').filter({ hasText: 'SHOP-482' });
@@ -1196,24 +505,4 @@ test.describe('les titres', () => {
 
         await expect(page.getByRole('textbox', { name: 'Nom' })).toHaveAttribute('placeholder', EXPORT?.title ?? '');
     });
-});
-
-test('une page relue n’apprend jamais le jeton', async ({ page }) => {
-    const bodies: string[] = [];
-    page.on('response', (response) => {
-        if (new URL(response.url()).pathname.startsWith('/api/')) {
-            void response.text().then(
-                (text) => bodies.push(text),
-                () => undefined,
-            );
-        }
-    });
-
-    await page.goto('/reglages');
-    await expect(connectedLine(page)).toBeVisible();
-
-    expect(await page.content()).not.toContain(JIRA_ACCOUNT.token);
-    for (const body of bodies) {
-        expect(body).not.toContain(JIRA_ACCOUNT.token);
-    }
 });

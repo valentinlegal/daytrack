@@ -1,5 +1,6 @@
-import { createContext, type ReactNode, use, useCallback, useSyncExternalStore } from 'react';
+import { createContext, type ReactNode, use } from 'react';
 
+import { useStore } from '../useStore';
 import type { JiraState } from './jiraStatus';
 import type { TicketBook } from './ticketBook';
 import type { TicketInfo } from './ticketInfo';
@@ -41,8 +42,5 @@ export function useTicketBook(): TicketBook | null {
 
 /** Les tickets connus, relus à chaque nouveauté. */
 export function useTickets(): ReadonlyMap<string, TicketInfo> {
-    const book = useTicketBook();
-    const subscribe = useCallback((listener: () => void) => book?.subscribe(listener) ?? (() => undefined), [book]);
-
-    return useSyncExternalStore(subscribe, () => book?.current() ?? NOTHING);
+    return useStore(useTicketBook(), NOTHING);
 }

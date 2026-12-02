@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 
+import { GeneralError } from '../components/Field';
+import { UNREAD } from './settingsEditor';
+
 /**
  * Une section des réglages : son titre et son explication à gauche, sur --w-side-narrow,
  * puis sa carte, à --s-7.
@@ -86,4 +89,9 @@ export function RowLabel({
             )}
         </div>
     );
+}
+
+/** Ce que disent les cartes quand les réglages ne se lisent pas. */
+export function Unread() {
+    return <GeneralError message={UNREAD} className="pb-4" />;
 }

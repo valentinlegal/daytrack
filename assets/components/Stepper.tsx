@@ -21,7 +21,7 @@ export interface StepperProps extends Omit<ComponentProps<'input'>, 'id' | 'clas
 
 /**
  * Le contrôle pas à pas : −, le champ, +. Les boutons prennent la hauteur du champ, et le
- * champ se tape aussi.
+ * champ se tape aussi ; ↓ et ↑ y font comme − et +.
  */
 export function Stepper({
     label,
@@ -32,6 +32,7 @@ export function Stepper({
     onIncrease,
     error = null,
     'aria-describedby': describedBy,
+    onKeyDown,
     ...props
 }: StepperProps) {
     const id = useId();
@@ -57,6 +58,14 @@ export function Stepper({
                     aria-invalid={error === null ? undefined : true}
                     aria-describedby={description}
                     className={`${FIELD_INPUT} w-full text-center font-mono text-lg font-semibold`}
+                    onKeyDown={(event) => {
+                        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            (event.key === 'ArrowUp' ? onIncrease : onDecrease)();
+                        } else {
+                            onKeyDown?.(event);
+                        }
+                    }}
                     {...props}
                 />
                 <Button iconOnly className="h-field w-field" aria-label={increaseLabel} onClick={onIncrease}>

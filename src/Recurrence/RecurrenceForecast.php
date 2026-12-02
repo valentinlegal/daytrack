@@ -7,7 +7,6 @@ use App\Day\Quarter;
 use App\Day\UserCalendar;
 use App\Entity\Day;
 use App\Entity\Recurrence;
-use App\Repository\DaySendRepository;
 use App\Repository\RecurrenceRepository;
 use App\Settings\UserSettings;
 
@@ -17,20 +16,17 @@ use App\Settings\UserSettings;
  * envoi, ou un geste qui les touche. Changer une récurrence change ainsi tous les jours à
  * venir d'un coup, sans rien réécrire.
  *
- * Elles suivent la règle du poseur (RecurrencePoser) : un jour travaillé selon les
- * réglages, sans objectif mis à 0h00, dont la fois n'est pas détachée, sur les seuls quarts
- * d'heure libres. Un jour déjà traité par une récurrence — celui où elle est née d'un bloc
- * qu'on a écrit — n'en prévoit rien : ce qu'elle y a posé est déjà écrit. Un jour envoyé
- * d'avance n'en prévoit plus aucune : son envoi les y a posées, comme le jour venu
- * (DaySendRepository::closesToRecurrences).
+ * Elles suivent les règles du poseur, qu'elles appellent (RecurrencePoser::posesOn, place).
+ * Un jour déjà traité par une récurrence — celui où elle est née d'un bloc qu'on a écrit — n'en
+ * prévoit rien : ce qu'elle y a posé est déjà écrit.
  */
 final readonly class RecurrenceForecast
 {
     public function __construct(
         private RecurrenceRepository $recurrences,
-        private DaySendRepository $sends,
         private UserCalendar $calendar,
         private UserSettings $settings,
+        private RecurrencePoser $poser,
     ) {
     }
 
@@ -42,34 +38,15 @@ final readonly class RecurrenceForecast
      */
     public function on(?Day $day, \DateTimeImmutable $date): array
     {
-        if (!$this->isAhead($date) || !$this->settings->isWorkingDay($date) || true === $day?->isDeclaredOff() || (null !== $day && $this->sends->closesToRecurrences($day))) {
+        if (!$this->isAhead($date)) {
             return [];
         }
-        $planned = [];
-        foreach ($this->recurrences->fallingOn($date) as $recurrence) {
-            if (self::treated($recurrence, $date) || $this->recurrences->isSkipped($recurrence, $date)) {
-                continue;
-            }
-            $planned[$recurrence->id->toRfc4122()] = $recurrence;
-        }
-        if ([] === $planned) {
-            return [];
-        }
+        $planned = array_values(array_filter(
+            $this->recurrences->fallingOn($date),
+            fn (Recurrence $recurrence): bool => !self::treated($recurrence, $date) && $this->poser->posesOn($recurrence, $day, $date),
+        ));
 
-        $saved = $day?->grid() ?? Grid::empty();
-        $shown = $saved->withPlanned(array_values(array_map(
-            static fn (Recurrence $recurrence): array => [$recurrence->content(), $recurrence->start, $recurrence->end, $recurrence->id->toRfc4122()],
-            $planned,
-        )));
-        $placed = [];
-        foreach (Quarter::between(Quarter::FIRST, Quarter::DAY_END) as $quarter) {
-            $link = $shown->linkAt($quarter);
-            if (null !== $link && null === $saved->contentAt($quarter)) {
-                $placed[$quarter] = $planned[$link];
-            }
-        }
-
-        return $placed;
+        return [] === $planned ? [] : RecurrencePoser::place($day?->grid() ?? Grid::empty(), $planned);
     }
 
     /**
@@ -104,7 +81,7 @@ final readonly class RecurrenceForecast
     public function awaits(Recurrence $recurrence, Day $day, \DateTimeImmutable $date): bool
     {
         return $this->isAhead($date) && !self::treated($recurrence, $date) && $recurrence->fallsOn($date)
-            && !$day->isDeclaredOff() && !$this->sends->closesToRecurrences($day);
+            && $this->poser->opensTo($day);
     }
 
     /** Après aujourd'hui, à l'heure de l'utilisateur. */

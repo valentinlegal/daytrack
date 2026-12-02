@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { type APIRequestContext, test as base, expect, type Page, type Request, type TestInfo } from '@playwright/test';
 
-import { claimDay, collectDays, releaseDays, stopCollecting } from './day';
+import { collectDays, holds, releaseDays, reserveDay, stopCollecting } from './day';
 import { CONNECTED, describedTickets, type JiraSetup, serveJira } from './jira';
 import { clearSentDay } from './send';
 import { SAMPLE_SETTINGS, type ServedSettings, SettingsServer } from './settings';
@@ -26,11 +26,30 @@ export const SAMPLE_FAVORITES: readonly ShownFavorite[] = [
 ];
 
 /**
- * Les jours qu'un parcours écrit sont à lui : ceux qu'il pose par l'API (writeDay), et ceux
- * que sa page écrit, le geste à peine parti. Ils se vident quand il s'arrête, qu'il
+ * Les favoris d'exemple et trois de plus : à 1440 × 900, sous un mois de cinq semaines,
+ * six tiennent, à un pixel d'arrondi près, sept débordent d'une carte, huit de deux.
+ */
+export const MORE_FAVORITES: readonly ShownFavorite[] = [
+    ...SAMPLE_FAVORITES,
+    { ticket: 'SHOP-498', name: null },
+    { ticket: 'SHOP-519', name: null },
+    { ticket: 'SHOP-530', name: null },
+];
+
+/** Le masque de la liste des favoris qui se fond en haut : il part du transparent. */
+export const FADES_AT_TOP = /^linear-gradient\(rgba\(0, 0, 0, 0\)/;
+
+/** Le masque de la liste des favoris qui se fond en bas : il finit transparent. */
+export const FADES_AT_BOTTOM = /rgba\(0, 0, 0, 0\)\)$/;
+
+/**
+ * Les jours qu'un parcours écrit sont à lui : il les prend vierges avant d'y écrire, par
+ * l'API ou par sa page (claimDay, writeDay). Ils se vident quand il s'arrête, qu'il
  * réussisse ou non, et s'il en a envoyé un sur Jira, ses heures en sont retirées
  * (clearSentDay). Aucun parcours ne les vide lui-même en dernière ligne : un échec
- * l'arrêterait avant, et laisserait ses blocs dans l'application de développement.
+ * l'arrêterait avant, et laisserait ses blocs dans l'application de développement. Une
+ * page qui écrit un jour que son parcours n'a pas pris le fait échouer, et ce jour, qu'il
+ * n'a pas vérifié, ne se vide pas.
  *
  * Chaque parcours échoue sur une erreur de la page ou de sa console : un écran qui
  * s'affiche peut cacher un script en panne.
@@ -86,7 +105,13 @@ export const test = base.extend<{
                 if (date !== null) {
                     pending.add(sent);
                     try {
-                        claimDay(date);
+                        if (!holds(date)) {
+                            throw new Error(
+                                `La page a écrit le ${date}, que son parcours n'avait pas pris : ce jour n'a pas été vérifié vierge, et ne se vide pas en partant. Prenez-le avant que la page n'y écrive (claimDay).`,
+                            );
+                        }
+                        // Pris par un parcours d'avant du même fichier, il se vide aussi après celui-ci.
+                        reserveDay(date);
                     } catch (error) {
                         refused.push(error);
                     }
@@ -288,12 +313,24 @@ export async function expectAccessible(
     expect((await builder.analyze()).violations).toEqual([]);
 }
 
-/** Les largeurs auxquelles chaque écran se vérifie. */
+/** Les largeurs auxquelles un écran se vérifie : 1440 × 900 d'abord, puis les seuils de app.css. */
 export const VIEWPORTS = [
     { width: 1440, height: 900 },
     { width: 1280, height: 800 },
     { width: 1024, height: 720 },
 ] as const;
+
+/**
+ * Les largeurs où se compare un écran, chacune avec sa place dans VIEWPORTS, dont le jour de
+ * sa capture dépend : 1440 × 900, et en plus celles sous le seuil où sa disposition change,
+ * s'il en a un. Sous 1280 px se replient la colonne de gauche, le récapitulatif, les bandeaux
+ * et le pied de colonne ; dès 1440 px, la ligne des chiffres, le récapitulatif ouvert.
+ */
+export function viewportsOf(reflowsBelow?: 1280 | 1440): [number, (typeof VIEWPORTS)[number]][] {
+    return [...VIEWPORTS.entries()].filter(
+        ([, { width }]) => width === 1440 || (reflowsBelow !== undefined && width < reflowsBelow),
+    );
+}
 
 export const THEMES = [
     { scheme: 'light', name: 'clair' },

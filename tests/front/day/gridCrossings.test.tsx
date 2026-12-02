@@ -44,6 +44,32 @@ function savingWhileJiraSearches(bench: Bench, ticket = 'ESSAI-1'): void {
     expect(bench.editing.window?.sending).toBe(true);
 }
 
+/**
+ * Comme savingWhileJiraSearches, la case « Récurrence » cochée : Jira cherche encore. Puis le bloc
+ * entier sélectionné, et Suppr.
+ */
+function deletingWhileRecurrenceSaves(bench: Bench): void {
+    bench.press('ArrowDown');
+    bench.press('Enter');
+    bench.type('ESSAI-1');
+    bench.adjustRecurrence({ on: true });
+    bench.jira.hold();
+    bench.enter();
+    expect(bench.editing.window?.sending).toBe(true);
+    arrows(bench, 'ArrowUp', 3);
+    arrows(bench, 'ArrowDown', 3, true);
+    expect(bench.editing.selection.quarters).toEqual([840, 855, 870, 885]);
+    bench.press('Delete');
+}
+
+/** Le bloc de 14:00 enregistré en récurrence par sa fenêtre, rien d'effacé. */
+function expectSavedRecurring(bench: Bench): void {
+    expect(bench.slow.ranges().map((range) => range.slice(0, 5))).toEqual([
+        ['14:00', '15:00', 'work', 'ESSAI-1', 'Mapping'],
+    ]);
+    expect(bench.slow.ranges()[0]?.[5]).toBeDefined();
+}
+
 describe('le bouton « Annuler » du message', () => {
     it('après Effacer dans Modifier le ticket, rend le bloc sans rouvrir la fenêtre', async () => {
         const bench = mountGrid({ blocks: [REPRO], top: 690 });
@@ -325,6 +351,83 @@ describe('un geste fait pendant que la fenêtre attend Jira', () => {
         expect(bench.windows).toEqual(['-']);
     });
 
+    it('Suppr sur le bloc qu’elle enregistre en récurrence : la question « Effacer une récurrence » s’ouvre, rien n’est effacé', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        deletingWhileRecurrenceSaves(bench);
+
+        await bench.answer(bench.jira);
+        expect(bench.question()).toMatchObject({ action: { question: 'erase' }, back: false });
+        expectSavedRecurring(bench);
+    });
+
+    it('Suppr puis Ctrl+X sur le bloc qu’elle enregistre en récurrence : la question de Suppr s’ouvre, et Ctrl+X ne touche pas la grille, comme une touche tapée pendant qu’une fenêtre attend', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        deletingWhileRecurrenceSaves(bench);
+        bench.press('x', { ctrlKey: true });
+
+        await bench.answer(bench.jira);
+        expect(bench.question()).toMatchObject({ action: { question: 'erase' }, back: false });
+        expectSavedRecurring(bench);
+    });
+
+    it('Suppr sur le bloc qu’elle enregistre en récurrence, puis un appui ailleurs : il renonce à la question, comme à une fenêtre qui attend', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        deletingWhileRecurrenceSaves(bench);
+        bench.click(960);
+
+        await bench.answer(bench.jira);
+        expect(bench.editing.window).toBeNull();
+        expect(bench.editing.selection.quarters).toEqual([960]);
+        expectSavedRecurring(bench);
+    });
+
+    it('Suppr sur le bloc qu’elle enregistre en récurrence, puis un ticket tapé ailleurs : Nouveau ticket l’emporte, demandé en dernier', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        deletingWhileRecurrenceSaves(bench);
+        bench.click(960);
+        for (const key of 'OPS-1') {
+            bench.press(key);
+        }
+
+        await bench.answer(bench.jira);
+        expect(bench.editing.window?.target).toEqual({ kind: 'new', quarters: [960] });
+        expect(bench.editing.window?.draft.ticket).toBe('OPS-1');
+        expectSavedRecurring(bench);
+    });
+
+    it('Suppr sur le bloc qu’elle enregistre en récurrence, puis un ticket tapé et Échap : rien ne s’ouvre', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        deletingWhileRecurrenceSaves(bench);
+        for (const key of 'OPS-1') {
+            bench.press(key);
+        }
+        bench.press('Escape');
+
+        await bench.answer(bench.jira);
+        expect(bench.editing.window).toBeNull();
+        expect(bench.editing.selection.quarters).toEqual([840, 855, 870, 885]);
+        expectSavedRecurring(bench);
+    });
+
+    it('un ticket tapé sur la grille : comme pendant que la journée s’ouvre, Retour arrière en efface la dernière lettre, et rien n’agit derrière la fenêtre qui s’ouvrira avec lui', async () => {
+        const bench = mountGrid({ blocks: [HOUR], top: 885 });
+        savingWhileJiraSearches(bench);
+        bench.click(840);
+        for (const key of 'shop-5190') {
+            bench.press(key);
+        }
+        bench.press('Backspace');
+        bench.press('Delete');
+        bench.press('ArrowDown');
+        bench.undo();
+
+        await bench.answer(bench.jira);
+        expect(bench.editing.window?.target).toEqual({ kind: 'new', quarters: [840] });
+        expect(bench.editing.window?.draft.ticket).toBe('SHOP-519');
+        expect(bench.editing.selection.quarters).toEqual([840]);
+        expect(bench.slow.ranges()).toEqual([['14:00', '15:00', 'work', 'ESSAI-1', 'Mapping']]);
+    });
+
     for (const refusal of ['stale', 'failed'] as const) {
         it(`${refusal === 'stale' ? 'la journée changée ailleurs' : 'le serveur muet'} : la fenêtre refusée reste ouverte, rien n’est coincé, et le geste qui suivait n’a pas lieu`, async () => {
             const bench = mountGrid({ blocks: [HOUR], top: 885 });
@@ -525,19 +628,102 @@ describe('Entrée sur un autre bloc pendant que la fenêtre attend Jira', () => 
 });
 
 describe('un raccourci fait pendant qu’un geste est en route', () => {
-    it('Suppr juste après Ctrl+V efface ce qui a été collé', async () => {
-        const bench = mountGrid({ blocks: [DAILY], top: 600 });
-        bench.press('ArrowDown');
+    const TEN_TO_ELEVEN: SlotChange = {
+        start: '10:00',
+        end: '11:00',
+        kind: 'work',
+        ticket: 'SHOP-482',
+        comment: 'Mapping',
+    };
+    const PASTED = [960, 975, 990, 1005];
+
+    /** 10:00-11:00 copié, puis Ctrl+V sur 16:00, vide, retenu par le serveur. */
+    async function pastingAnHour(bench: Bench): Promise<void> {
+        bench.drag(600, 645);
         bench.press('c', { ctrlKey: true });
         await bench.settle();
-        bench.click(840);
+        bench.click(960);
         bench.slow.hold();
         bench.press('v', { ctrlKey: true });
         await bench.settle();
+        expect(bench.editing.selection.quarters).toEqual([960]);
+    }
+
+    it('Suppr juste après Ctrl+V efface ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
         bench.press('Delete');
         await bench.answer(bench.slow);
-        expect(bench.slow.ranges()).toEqual([['10:00', '10:15', 'work', 'OPS-12', 'Daily']]);
+        expect(bench.slow.ranges()).toEqual([['10:00', '11:00', 'work', 'SHOP-482', 'Mapping']]);
         expect(bench.shown()).toEqual(bench.slow.ranges());
+    });
+
+    it('Ctrl+X juste après Ctrl+V coupe ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
+        bench.press('x', { ctrlKey: true });
+        await bench.answer(bench.slow);
+        expect(bench.slow.ranges()).toEqual([['10:00', '11:00', 'work', 'SHOP-482', 'Mapping']]);
+    });
+
+    it('F2 juste après Ctrl+V ouvre Modifier la sélection sur ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
+        bench.press('F2');
+        await bench.answer(bench.slow);
+        expect(bench.editing.window?.target).toMatchObject({ kind: 'part', quarters: PASTED });
+        expect(bench.editing.window?.draft).toEqual({ ticket: 'SHOP-482', comment: 'Mapping' });
+    });
+
+    it('une lettre juste après Ctrl+V ouvre Nouveau ticket sur ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
+        bench.press('S');
+        await bench.answer(bench.slow);
+        expect(bench.editing.window?.target).toEqual({ kind: 'new', quarters: PASTED });
+        expect(bench.editing.window?.draft.ticket).toBe('S');
+    });
+
+    it('Entrée juste après Ctrl+V de deux blocs ouvre Nouveau ticket sur tout ce qui a été collé', async () => {
+        const bench = mountGrid({
+            blocks: [
+                { start: '10:00', end: '10:30', kind: 'work', ticket: 'SHOP-482', comment: 'Mapping' },
+                { start: '10:30', end: '11:00', kind: 'work', ticket: 'SHOP-519', comment: 'Repro' },
+            ],
+            top: 600,
+        });
+        await pastingAnHour(bench);
+        bench.press('Enter');
+        await bench.answer(bench.slow);
+        expect(bench.editing.window?.target).toEqual({ kind: 'new', quarters: PASTED });
+    });
+
+    it('« Nouveau ticket… » au menu juste après Ctrl+V s’ouvre sur ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
+        bench.choose('newTicket');
+        await bench.answer(bench.slow);
+        expect(bench.editing.window?.target).toEqual({ kind: 'new', quarters: PASTED });
+    });
+
+    it('« Convertir en pause » au menu juste après Ctrl+V convertit ce qui a été collé', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        await pastingAnHour(bench);
+        bench.choose('convertToPause');
+        await bench.answer(bench.slow);
+        expect(bench.slow.ranges()).toEqual([
+            ['10:00', '11:00', 'work', 'SHOP-482', 'Mapping'],
+            ['16:00', '17:00', 'pause', null, null],
+        ]);
+    });
+
+    it('un Ctrl+V refusé laisse la sélection où elle était', async () => {
+        const bench = mountGrid({ blocks: [TEN_TO_ELEVEN], top: 600 });
+        bench.slow.lose();
+        await pastingAnHour(bench);
+        await bench.answer(bench.slow);
+        expect(bench.slow.ranges()).toEqual([['10:00', '11:00', 'work', 'SHOP-482', 'Mapping']]);
+        expect(bench.editing.selection.quarters).toEqual([960]);
     });
 
     it('Ctrl+X juste après « Convertir en pause » coupe la pause', async () => {

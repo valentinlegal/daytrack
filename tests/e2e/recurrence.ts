@@ -1,13 +1,13 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
-import { addDays, SAME_ORIGIN } from './day';
+import { addDays, SAME_ORIGIN, shownDay, type ShownRecurrence } from './day';
 import { blocks } from './editing';
 
 /**
  * Ce que les parcours des récurrences partagent : les champs que déplie la case
- * « Récurrence », la flèche d'un bloc qui revient, et les récurrences qu'ils posent ou
- * retirent par l'API, comme la fenêtre (tests/e2e/recurrences.spec.ts,
- * tests/e2e/recurrence-rhythms.spec.ts).
+ * « Récurrence », la flèche d'un bloc qui revient, et les récurrences qu'ils posent,
+ * retirent ou relisent par l'API, comme la fenêtre (tests/e2e/recurrences.spec.ts,
+ * tests/e2e/recurrence-rhythms.spec.ts, tests/e2e/recurrence-reshape.spec.ts).
  */
 
 export function recurrenceBox(window: Locator): Locator {
@@ -29,6 +29,18 @@ export function times(window: Locator): Locator {
 /** La flèche d'un bloc qui revient, par ce que le lecteur d'écran en lit. */
 export function arrow(page: Page, label: string): Locator {
     return blocks(page).getByRole('img', { name: label });
+}
+
+/** La récurrence que porte le bloc de `start`, telle que la base la garde. */
+export async function recurrenceAt(request: APIRequestContext, date: string, start: string): Promise<ShownRecurrence> {
+    const day = await shownDay(request, date);
+    const id = day.blocks.find((block) => block.start === start)?.recurrence ?? null;
+    const found = id === null ? undefined : day.recurrences[id];
+    if (found === undefined) {
+        throw new Error(`Le bloc de ${start}, le ${date}, ne porte aucune récurrence.`);
+    }
+
+    return found;
 }
 
 /** Une plage de la grille, et ce qui l'occupe : sans ticket, une pause. */

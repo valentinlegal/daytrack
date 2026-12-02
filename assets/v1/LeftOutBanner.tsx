@@ -73,11 +73,6 @@ export function LeftOutBanner({
                                 setFailed(false);
                                 api.seen().then(
                                     () => {
-                                        // Le bouton part avec son bandeau : le curseur va à la grille,
-                                        // plutôt que de se perdre.
-                                        document
-                                            .querySelector<HTMLElement>('[aria-label="Créneaux de la journée"]')
-                                            ?.focus();
                                         onSeen();
                                     },
                                     () => {

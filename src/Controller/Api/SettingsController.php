@@ -2,15 +2,14 @@
 
 namespace App\Controller\Api;
 
-use App\Api\ApiError;
 use App\Api\Input\HabitualObjectiveInput;
 use App\Api\Input\TintInput;
 use App\Api\Input\WorkingDayInput;
 use App\Api\JsonPayload;
+use App\Api\Refusal;
 use App\Settings\UserSettings;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Requirement\Requirement;
 use Symfony\Component\Uid\Uuid;
@@ -56,8 +55,10 @@ final class SettingsController extends AbstractController
     #[Route('/issue-types/{id}', name: 'api_settings_issue_type', requirements: ['id' => Requirement::UUID], methods: ['PUT'])]
     public function recolor(Uuid $id, #[JsonPayload] TintInput $input): JsonResponse
     {
-        if (!$this->settings->recolor($id, $input->color)) {
-            return $this->json(ApiError::NotFound->body() + $this->settings->toArray(), Response::HTTP_NOT_FOUND);
+        try {
+            $this->settings->recolor($id, $input->color);
+        } catch (Refusal $refusal) {
+            return $this->json($refusal->body() + $this->settings->toArray(), $refusal->getStatusCode());
         }
 
         return $this->json($this->settings->toArray());

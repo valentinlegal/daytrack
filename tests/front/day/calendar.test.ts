@@ -17,8 +17,12 @@ import {
     monthWeeks,
     nextWorkingDay,
     tenseOf,
+    weekdayLetter,
     weekdayName,
+    weekdayTitle,
+    weekdayWord,
 } from '../../../assets/day/calendar';
+import { readCases } from '../grid/support';
 
 const dates = fc
     .date({ min: new Date('1970-01-01T00:00:00Z'), max: new Date('2099-12-31T00:00:00Z'), noInvalidDate: true })
@@ -92,8 +96,10 @@ describe('tenseOf', () => {
 });
 
 describe('lastOpenDay', () => {
-    it('s’arrête trente jours devant aujourd’hui, comme le serveur', () => {
-        expect(lastOpenDay('2026-10-06', 30)).toBe('2026-11-05');
+    const cases = readCases('last-open-day.json') as { name: string; today: string; last: string }[];
+
+    it.each(cases)('$name, comme le serveur', ({ today, last }) => {
+        expect(lastOpenDay(today)).toBe(last);
     });
 });
 
@@ -142,6 +148,24 @@ describe('isoWeekday', () => {
         expect(weekdayName(date)).toBe(
             ['', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'][day],
         );
+    });
+});
+
+describe('les jours de la semaine', () => {
+    it('se disent en toutes lettres, en initiale sur leur bouton, et avec une majuscule pour le lecteur d’écran', () => {
+        expect([1, 2, 3, 4, 5, 6, 7].map(weekdayWord)).toEqual([
+            'lundi',
+            'mardi',
+            'mercredi',
+            'jeudi',
+            'vendredi',
+            'samedi',
+            'dimanche',
+        ]);
+        expect([1, 2, 3, 4, 5, 6, 7].map(weekdayLetter).join('')).toBe('LMMJVSD');
+        expect(weekdayTitle(3)).toBe('Mercredi');
+        expect(weekdayWord(0)).toBe('');
+        expect(weekdayWord(8)).toBe('');
     });
 });
 

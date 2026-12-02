@@ -1,3 +1,5 @@
+import { readStored, writeStored } from './browserStorage';
+
 /**
  * Le thème de l'écran, choisi par navigateur : Clair, Sombre, ou Système.
  *
@@ -7,7 +9,7 @@
  */
 
 export type ThemePreference = 'light' | 'dark' | 'system';
-export type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'daytrack.theme';
 
@@ -32,25 +34,15 @@ export function resolveTheme(preference: ThemePreference, systemPrefersDark: boo
  * Le choix enregistré, ou « Système » quand il n'y en a pas, qu'il est
  * illisible, ou que le navigateur refuse l'accès au stockage (navigation privée).
  */
-export function readPreference(storage: Pick<Storage, 'getItem'>): ThemePreference {
-    let stored: string | null;
-
-    try {
-        stored = storage.getItem(THEME_STORAGE_KEY);
-    } catch {
-        return 'system';
-    }
+export function readPreference(storage: () => Pick<Storage, 'getItem'>): ThemePreference {
+    const stored = readStored(storage, THEME_STORAGE_KEY);
 
     return stored === 'light' || stored === 'dark' ? stored : 'system';
 }
 
-/**
- * Le choix enregistré dans ce navigateur. L'accès à localStorage lui-même lève quand le
- * navigateur bloque les données du site : il se fait dans getItem, donc sous la garde
- * de readPreference.
- */
+/** Le choix enregistré dans ce navigateur. */
 export function storedPreference(view: Window): ThemePreference {
-    return readPreference({ getItem: (key: string) => view.localStorage.getItem(key) });
+    return readPreference(() => view.localStorage);
 }
 
 /**
@@ -58,11 +50,7 @@ export function storedPreference(view: Window): ThemePreference {
  * navigateur (navigation privée), il ne vaut que pour la page.
  */
 export function choosePreference(view: Window, preference: ThemePreference): void {
-    try {
-        view.localStorage.setItem(THEME_STORAGE_KEY, preference);
-    } catch {
-        // Le choix vaut pour cette page seulement.
-    }
+    writeStored(() => view.localStorage, THEME_STORAGE_KEY, preference);
     view.dispatchEvent(new CustomEvent<ThemePreference>(CHOSEN_EVENT, { detail: preference }));
 }
 

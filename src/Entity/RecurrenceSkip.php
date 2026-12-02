@@ -2,6 +2,7 @@
 
 namespace App\Entity;
 
+use App\Repository\RecurrenceSkipRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Bridge\Doctrine\Types\UuidType;
@@ -19,7 +20,7 @@ use Symfony\Component\Uid\Uuid;
  * Coupée au même rythme, une récurrence donne les siennes d'après la coupe à celle qui la suit,
  * telles quelles, et les garde : annuler la coupe les retrouve.
  */
-#[ORM\Entity]
+#[ORM\Entity(repositoryClass: RecurrenceSkipRepository::class)]
 #[ORM\UniqueConstraint(name: 'recurrence_skip_day', columns: ['recurrence_id', 'date'])]
 class RecurrenceSkip
 {

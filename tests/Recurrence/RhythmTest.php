@@ -7,6 +7,7 @@ use App\Day\SlotContent;
 use App\Day\UserCalendar;
 use App\Entity\Recurrence;
 use App\Recurrence\RecurrenceClash;
+use App\Recurrence\RecurrenceSpec;
 use App\Recurrence\RecurrenceView;
 use App\Recurrence\Rhythm;
 use App\Recurrence\RhythmKind;
@@ -26,14 +27,15 @@ use Random\Randomizer;
  * sur les cas partagés, et sur des paires tirées au hasard, qu'un parcours jour par jour
  * départage. RANDOM_SEED rejoue un tirage, RANDOM_PAIRS en règle le nombre.
  *
+ * Les rythmes mensuels qu'un jour permet et le jour où un rythme tombe dans un mois se
+ * rejouent aussi des deux côtés (tests/cases/recurrence-rules.json).
+ *
  * @phpstan-type Spec array{kind: string, weekdays: list<int>, everyWeeks: int, monthWeek: ?int, monthDay: ?int, firstDay: string, until: ?string, start: int, end: int}
  */
 final class RhythmTest extends TestCase
 {
     use RandomSuite;
     use ReadsJson;
-
-    private const string CASES = __DIR__.'/../cases/recurrences.json';
 
     /** Au-delà, une récurrence qui n'a plus de fois les chercherait sans fin. */
     private const int SEARCH_DAYS = 5 * 366;
@@ -90,12 +92,7 @@ final class RhythmTest extends TestCase
      */
     public static function sharedCases(): iterable
     {
-        $json = file_get_contents(self::CASES);
-        self::assertIsString($json);
-
-        foreach (self::listAt(json_decode($json, true, flags: \JSON_THROW_ON_ERROR), 'cases') as $case) {
-            yield self::stringAt($case, 'name') => [$case];
-        }
+        return self::casesOf('recurrences.json', 'cases');
     }
 
     /**
@@ -113,12 +110,14 @@ final class RhythmTest extends TestCase
         $closed = self::closedOf($case);
         $clash = self::at($case, 'clash');
 
-        self::assertSame($clash, RecurrenceClash::first($a, $b, null, $skipped, $closed)?->format('Y-m-d'), 'a, puis b.');
-        self::assertSame($clash, RecurrenceClash::first($b, $a, null, $skipped, $closed)?->format('Y-m-d'), 'b, puis a.');
+        $context = new RecurrenceClash(null, $skipped, $closed);
+
+        self::assertSame($clash, $context->first($a, $b)?->format('Y-m-d'), 'a, puis b.');
+        self::assertSame($clash, $context->first($b, $a)?->format('Y-m-d'), 'b, puis a.');
 
         // La plus tôt parmi les autres, sans jamais elle-même.
-        self::assertNull(RecurrenceClash::earliest($a, [$a], null, $skipped, $closed));
-        $earliest = RecurrenceClash::earliest($a, [$a, $b], null, $skipped, $closed);
+        self::assertNull($context->earliest($a, [$a]));
+        $earliest = $context->earliest($a, [$a, $b]);
         self::assertSame(null === $clash ? null : [$b, $clash], null === $earliest ? null : [$earliest[0], $earliest[1]->format('Y-m-d')]);
     }
 
@@ -158,12 +157,7 @@ final class RhythmTest extends TestCase
      */
     public static function sharedConflicts(): iterable
     {
-        $json = file_get_contents(self::CASES);
-        self::assertIsString($json);
-
-        foreach (self::listAt(json_decode($json, true, flags: \JSON_THROW_ON_ERROR), 'conflicts') as $case) {
-            yield self::stringAt($case, 'name') => [$case];
-        }
+        return self::casesOf('recurrences.json', 'conflicts');
     }
 
     public function testAMemeDateLaPlusAncienneEstNommee(): void
@@ -174,17 +168,17 @@ final class RhythmTest extends TestCase
         $candidate = new Recurrence(SlotContent::work('OPS-12', 'Démo'), 840, 900, Rhythm::weekly([4]), self::date('2026-10-15'), null, self::date('2026-10-15'));
 
         // Toutes deux le 22 octobre ; la pause tombe aussi le 15, avant.
-        self::assertSame([$newer, '2026-10-15'], self::named(RecurrenceClash::earliest($candidate, [$older, $newer])));
+        self::assertSame([$newer, '2026-10-15'], self::named(new RecurrenceClash()->earliest($candidate, [$older, $newer])));
         $newer->endOn(self::date('2026-10-15'));
-        self::assertSame([$newer, '2026-10-15'], self::named(RecurrenceClash::earliest($candidate, [$newer, $older])));
+        self::assertSame([$newer, '2026-10-15'], self::named(new RecurrenceClash()->earliest($candidate, [$newer, $older])));
         $newer->endOn(self::date('2026-10-14'));
-        self::assertSame([$older, '2026-10-22'], self::named(RecurrenceClash::earliest($candidate, [$newer, $older])), 'Finie la veille, la pause ne prend plus rien.');
+        self::assertSame([$older, '2026-10-22'], self::named(new RecurrenceClash()->earliest($candidate, [$newer, $older])), 'Finie la veille, la pause ne prend plus rien.');
 
         // Le même jour : la plus ancienne, quel que soit l'ordre où on les donne.
         $newer->endOn(null);
         $later = new Recurrence(SlotContent::pause(), 870, 930, Rhythm::weekly([4]), self::date('2026-10-22'), null, self::date('2026-10-22'));
-        self::assertSame([$older, '2026-10-22'], self::named(RecurrenceClash::earliest($candidate, [$later, $older])));
-        self::assertSame([$older, '2026-10-22'], self::named(RecurrenceClash::earliest($candidate, [$older, $later])));
+        self::assertSame([$older, '2026-10-22'], self::named(new RecurrenceClash()->earliest($candidate, [$later, $older])));
+        self::assertSame([$older, '2026-10-22'], self::named(new RecurrenceClash()->earliest($candidate, [$older, $later])));
     }
 
     /**
@@ -199,33 +193,33 @@ final class RhythmTest extends TestCase
         // Les deux jeudis de 2016 et 2017 que des essais ont laissés : finis, ils ne prennent plus rien.
         $old = $at('2016-01-07', '2017-06-29', Rhythm::weekly([4]));
         $again = $at('2016-03-03', null, Rhythm::weekly([4], 2));
-        self::assertSame('2016-03-03', RecurrenceClash::first($old, $again)?->format('Y-m-d'));
-        self::assertNull(RecurrenceClash::first($old, $again, self::date('2026-10-06')));
-        self::assertNull(RecurrenceClash::first($again, $old, self::date('2026-10-06')));
+        self::assertSame('2016-03-03', new RecurrenceClash()->first($old, $again)?->format('Y-m-d'));
+        self::assertNull(new RecurrenceClash(self::date('2026-10-06'))->first($old, $again));
+        self::assertNull(new RecurrenceClash(self::date('2026-10-06'))->first($again, $old));
         // Sans fin, la plus ancienne prend toujours son créneau.
         $endless = $at('2016-01-07', null, Rhythm::weekly([4]));
-        self::assertSame('2026-10-15', RecurrenceClash::first($endless, $again, self::date('2026-10-06'))?->format('Y-m-d'), 'Le premier jeudi de sa semaine, après aujourd\'hui.');
+        self::assertSame('2026-10-15', new RecurrenceClash(self::date('2026-10-06'))->first($endless, $again)?->format('Y-m-d'), 'Le premier jeudi de sa semaine, après aujourd\'hui.');
 
         $daily = $at('2026-10-06', null, Rhythm::weekly([1, 2, 3, 4, 5]), 555, 570);
         $today = $at('2026-10-06', '2026-10-06', Rhythm::weekly([2]), 555, 570);
         $thursday = $at('2026-10-06', '2026-10-08', Rhythm::weekly([2, 4]), 555, 570);
-        self::assertSame('2026-10-06', RecurrenceClash::first($daily, $today)?->format('Y-m-d'));
-        self::assertNull(RecurrenceClash::first($daily, $today, self::date('2026-10-06')), 'Le jour même : déjà venu.');
-        self::assertSame('2026-10-08', RecurrenceClash::first($daily, $thursday, self::date('2026-10-06'))?->format('Y-m-d'), 'La première date après lui.');
-        self::assertSame('2026-10-08', RecurrenceClash::first($daily, $thursday, self::date('2026-10-07'))?->format('Y-m-d'), 'Le lendemain d\'aujourd\'hui compte.');
-        self::assertNull(RecurrenceClash::first($daily, $thursday, self::date('2026-10-08')));
+        self::assertSame('2026-10-06', new RecurrenceClash()->first($daily, $today)?->format('Y-m-d'));
+        self::assertNull(new RecurrenceClash(self::date('2026-10-06'))->first($daily, $today), 'Le jour même : déjà venu.');
+        self::assertSame('2026-10-08', new RecurrenceClash(self::date('2026-10-06'))->first($daily, $thursday)?->format('Y-m-d'), 'La première date après lui.');
+        self::assertSame('2026-10-08', new RecurrenceClash(self::date('2026-10-07'))->first($daily, $thursday)?->format('Y-m-d'), 'Le lendemain d\'aujourd\'hui compte.');
+        self::assertNull(new RecurrenceClash(self::date('2026-10-08'))->first($daily, $thursday));
 
         // Un rythme mensuel aussi : le 6 d'octobre passé, celui de novembre compte.
         $sixth = $at('2026-10-06', null, Rhythm::monthlyDate(6), 555, 570);
-        self::assertSame('2026-11-06', RecurrenceClash::first($sixth, $daily, self::date('2026-10-06'))?->format('Y-m-d'));
-        self::assertSame('2026-11-06', RecurrenceClash::first($daily, $sixth, self::date('2026-10-06'))?->format('Y-m-d'));
+        self::assertSame('2026-11-06', new RecurrenceClash(self::date('2026-10-06'))->first($sixth, $daily)?->format('Y-m-d'));
+        self::assertSame('2026-11-06', new RecurrenceClash(self::date('2026-10-06'))->first($daily, $sixth)?->format('Y-m-d'));
         // Le 6 tombe un samedi en février et en mars 2027 : celui d'avril, un mardi.
-        self::assertSame('2027-04-06', RecurrenceClash::first($sixth, $daily, self::date('2027-01-06'))?->format('Y-m-d'));
+        self::assertSame('2027-04-06', new RecurrenceClash(self::date('2027-01-06'))->first($sixth, $daily)?->format('Y-m-d'));
 
         // La plus tôt parmi les autres, après aujourd'hui.
-        self::assertSame([$thursday, '2026-10-08'], self::named(RecurrenceClash::earliest($daily, [$today, $sixth, $thursday], self::date('2026-10-06'))));
-        self::assertSame([$sixth, '2026-11-06'], self::named(RecurrenceClash::earliest($daily, [$today, $sixth, $thursday], self::date('2026-10-08'))));
-        self::assertNull(RecurrenceClash::earliest($daily, [$today, $thursday], self::date('2026-10-08')));
+        self::assertSame([$thursday, '2026-10-08'], self::named(new RecurrenceClash(self::date('2026-10-06'))->earliest($daily, [$today, $sixth, $thursday])));
+        self::assertSame([$sixth, '2026-11-06'], self::named(new RecurrenceClash(self::date('2026-10-08'))->earliest($daily, [$today, $sixth, $thursday])));
+        self::assertNull(new RecurrenceClash(self::date('2026-10-08'))->earliest($daily, [$today, $thursday]));
     }
 
     public function testUneRecurrenceRetireeNeCroiseRien(): void
@@ -233,79 +227,69 @@ final class RhythmTest extends TestCase
         $first = self::date('2026-10-06');
         $daily = new Recurrence(SlotContent::work('OPS-12', 'Daily'), 555, 570, Rhythm::weekly([1, 2, 3, 4, 5]), $first, null, $first);
         $support = new Recurrence(SlotContent::work('OPS-7', null), 555, 570, Rhythm::monthlyDate(16), self::date('2026-10-16'), null, self::date('2026-10-16'));
-        self::assertSame('2026-10-16', RecurrenceClash::first($daily, $support)?->format('Y-m-d'));
+        self::assertSame('2026-10-16', new RecurrenceClash()->first($daily, $support)?->format('Y-m-d'));
 
         $daily->endOn($daily->withdrawnUntil());
 
-        self::assertNull(RecurrenceClash::first($daily, $support));
-        self::assertNull(RecurrenceClash::first($support, $daily));
+        self::assertNull(new RecurrenceClash()->first($daily, $support));
+        self::assertNull(new RecurrenceClash()->first($support, $daily));
     }
 
     /**
-     * Un rythme mensuel se choisit parmi ceux que le jour du bloc permet : son rang du 1er au
-     * 4e, « le dernier » s'il l'est, ou sa date. Un rythme à la semaine, toujours.
+     * Les rythmes mensuels qu'un jour permet, que la fenêtre propose aussi
+     * (tests/front/grid/recurrence.test.ts) : sur ces cas, le serveur accepte ceux-là, et aucun
+     * autre. Un jour décoché depuis, il garde à la récurrence remplacée ses jours de la semaine,
+     * la fenêtre son seul rythme : il accepte plus large qu'elle ne propose, jamais moins.
+     *
+     * @param array<mixed> $case
+     * @param list<int>    $kept les jours de la semaine de la récurrence remplacée
      */
-    public function testUnRythmeMensuelEstCeluiDuJourDuBloc(): void
+    #[DataProvider('permittedCases')]
+    public function testLesRythmesPermisDesCasPartagesAvecLeNavigateur(array $case, array $kept): void
     {
-        $days = [
-            // Le 3e vendredi d'octobre 2026, pas le dernier.
-            '2026-10-16' => [Rhythm::monthlyWeekday(5, 3), Rhythm::monthlyDate(16)],
-            // Le 4e, pas le dernier : il y en a cinq.
-            '2026-10-23' => [Rhythm::monthlyWeekday(5, 4), Rhythm::monthlyDate(23)],
-            // Le 5e : seulement le dernier.
-            '2026-10-30' => [Rhythm::monthlyWeekday(5, Rhythm::LAST), Rhythm::monthlyDate(30)],
-            // Le 4e et le dernier d'un mois de quatre vendredis.
-            '2026-11-27' => [Rhythm::monthlyWeekday(5, 4), Rhythm::monthlyWeekday(5, Rhythm::LAST), Rhythm::monthlyDate(27)],
-            // Le 1er jour du mois, un lundi.
-            '2027-02-01' => [Rhythm::monthlyWeekday(1, 1), Rhythm::monthlyDate(1)],
-            // Le 29 février d'une année bissextile, dernier mardi.
-            '2028-02-29' => [Rhythm::monthlyWeekday(2, Rhythm::LAST), Rhythm::monthlyDate(29)],
-            // Un 31, dimanche : un jour non travaillé a ses rythmes aussi, les réglages jugent ailleurs.
-            '2027-01-31' => [Rhythm::monthlyWeekday(7, Rhythm::LAST), Rhythm::monthlyDate(31)],
-        ];
-        $candidates = [Rhythm::monthlyDate(1), Rhythm::monthlyDate(16), Rhythm::monthlyDate(23), Rhythm::monthlyDate(27), Rhythm::monthlyDate(29), Rhythm::monthlyDate(30), Rhythm::monthlyDate(31)];
-        foreach (range(1, 7) as $weekday) {
-            foreach ([1, 2, 3, 4, Rhythm::LAST] as $week) {
-                $candidates[] = Rhythm::monthlyWeekday($weekday, $week);
-            }
-        }
+        $date = self::date(self::stringAt($case, 'date'));
+        /** @var list<int> $workingDays */
+        $workingDays = self::arrayAt($case, 'workingDays');
+        $permitted = array_map(self::rhythmOf(...), self::listAt($case, 'rhythms'));
 
-        foreach ($days as $value => $permitted) {
-            $date = self::date($value);
-            foreach ($candidates as $rhythm) {
-                $expected = [] !== array_filter($permitted, static fn (Rhythm $one): bool => $one->equals($rhythm));
-                self::assertSame($expected, $rhythm->permittedBy($date), \sprintf('%s : %s', $value, json_encode([$rhythm->weekdays, $rhythm->monthWeek, $rhythm->monthDay], \JSON_THROW_ON_ERROR)));
-                // Permis, il tombe ce jour-là.
-                self::assertSame($expected, $expected && $rhythm->fallsOn($date, $date));
-            }
-            self::assertTrue(Rhythm::weekly([1])->permittedBy($date), 'Créée un autre jour que les siens, une semaine n\'en a simplement pas de fois.');
-            self::assertTrue(Rhythm::weekly([3], 4)->permittedBy($date));
+        foreach (self::monthlyRhythms() as $rhythm) {
+            $refusal = new RecurrenceSpec($rhythm, null)->refusalOn($date, $workingDays, $kept, $date);
+            self::assertSame([] !== array_filter($permitted, $rhythm->equals(...)), null === $refusal, json_encode([$rhythm->weekdays, $rhythm->monthWeek, $rhythm->monthDay], \JSON_THROW_ON_ERROR));
+        }
+        foreach ($permitted as $rhythm) {
+            self::assertTrue($rhythm->fallsOn($date, $date), 'Permis, il tombe ce jour-là.');
+        }
+        self::assertTrue(Rhythm::weekly([3], 4)->permittedBy($date), 'Un rythme à la semaine n\'a pas à tomber le jour du bloc.');
+    }
+
+    /**
+     * @param array<mixed> $case
+     */
+    #[DataProvider('monthDays')]
+    public function testLeJourDuMoisDesCasPartagesAvecLeNavigateur(array $case): void
+    {
+        [$year, $month] = array_map(intval(...), explode('-', self::stringAt($case, 'month')));
+
+        self::assertSame(self::at($case, 'day'), self::rhythmOf(self::arrayAt($case, 'rhythm'))->dayIn($year, $month)?->format('Y-m-d'));
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>, list<int>}>
+     */
+    public static function permittedCases(): iterable
+    {
+        foreach (self::casesOf('recurrence-rules.json', 'permitted') as $name => [$case]) {
+            $kept = self::at($case, 'kept');
+            yield $name => [$case, \is_array($kept) ? self::rhythmOf($kept)->weekdays : []];
         }
     }
 
-    public function testLeJourDUnRythmeMensuelDansChaqueMois(): void
+    /**
+     * @return iterable<string, array{array<mixed>}>
+     */
+    public static function monthDays(): iterable
     {
-        $cases = [
-            'le 31 d\'un mois de 30' => [Rhythm::monthlyDate(31), 2026, 11, null],
-            'le 31 d\'un mois de 31' => [Rhythm::monthlyDate(31), 2026, 10, '2026-10-31'],
-            'le 30 février' => [Rhythm::monthlyDate(30), 2028, 2, null],
-            'le 29 février d\'une année bissextile' => [Rhythm::monthlyDate(29), 2028, 2, '2028-02-29'],
-            'le 29 février d\'une année qui ne l\'est pas' => [Rhythm::monthlyDate(29), 2027, 2, null],
-            'le 29 février d\'une année séculaire qui ne l\'est pas' => [Rhythm::monthlyDate(29), 2100, 2, null],
-            'le 29 février d\'une année séculaire qui l\'est' => [Rhythm::monthlyDate(29), 2000, 2, '2000-02-29'],
-            'le dernier vendredi d\'un mois de cinq vendredis' => [Rhythm::monthlyWeekday(5, Rhythm::LAST), 2027, 1, '2027-01-29'],
-            'le dernier vendredi d\'un mois de quatre' => [Rhythm::monthlyWeekday(5, Rhythm::LAST), 2026, 11, '2026-11-27'],
-            'le dernier vendredi, le dernier jour du mois' => [Rhythm::monthlyWeekday(5, Rhythm::LAST), 2026, 7, '2026-07-31'],
-            'le 4e jeudi en décembre' => [Rhythm::monthlyWeekday(4, 4), 2026, 12, '2026-12-24'],
-            'le 4e jeudi d\'un mois qui commence un jeudi' => [Rhythm::monthlyWeekday(4, 4), 2027, 4, '2027-04-22'],
-            'le 1er lundi, le premier jour du mois' => [Rhythm::monthlyWeekday(1, 1), 2027, 2, '2027-02-01'],
-            'le 1er lundi, le lendemain d\'un premier dimanche' => [Rhythm::monthlyWeekday(1, 1), 2026, 11, '2026-11-02'],
-            'le 3e vendredi' => [Rhythm::monthlyWeekday(5, 3), 2026, 10, '2026-10-16'],
-            'une semaine n\'a pas de jour du mois' => [Rhythm::weekly([5]), 2026, 10, null],
-        ];
-        foreach ($cases as $case => [$rhythm, $year, $month, $expected]) {
-            self::assertSame($expected, $rhythm->dayIn($year, $month)?->format('Y-m-d'), $case);
-        }
+        return self::casesOf('recurrence-rules.json', 'monthDays');
     }
 
     /**
@@ -314,12 +298,7 @@ final class RhythmTest extends TestCase
      */
     public function testLeJourDuMoisEstLeSeulOuLeRythmeTombe(): void
     {
-        $rhythms = array_map(static fn (int $day): Rhythm => Rhythm::monthlyDate($day), range(1, 31));
-        foreach (range(1, 7) as $weekday) {
-            foreach ([1, 2, 3, 4, Rhythm::LAST] as $week) {
-                $rhythms[] = Rhythm::monthlyWeekday($weekday, $week);
-            }
-        }
+        $rhythms = self::monthlyRhythms();
         $origin = self::date('2020-01-01');
 
         for ($month = self::date('2026-01-01'); $month < self::date('2031-01-01'); $month = $month->modify('first day of next month')) {
@@ -450,8 +429,8 @@ final class RhythmTest extends TestCase
             $expected = self::bruteClash($a, $b, $calendar, $after?->format('Y-m-d'));
             $message = json_encode(['a' => $a, 'b' => $b, 'after' => $after?->format('Y-m-d')], \JSON_THROW_ON_ERROR);
 
-            self::assertSame($expected, RecurrenceClash::first(self::fromSpec($a), self::fromSpec($b), $after)?->format('Y-m-d'), 'a, puis b : '.$message);
-            self::assertSame($expected, RecurrenceClash::first(self::fromSpec($b), self::fromSpec($a), $after)?->format('Y-m-d'), 'b, puis a : '.$message);
+            self::assertSame($expected, new RecurrenceClash($after)->first(self::fromSpec($a), self::fromSpec($b))?->format('Y-m-d'), 'a, puis b : '.$message);
+            self::assertSame($expected, new RecurrenceClash($after)->first(self::fromSpec($b), self::fromSpec($a))?->format('Y-m-d'), 'b, puis a : '.$message);
             $clashes += null === $expected ? 0 : 1;
         }
 
@@ -667,6 +646,23 @@ final class RhythmTest extends TestCase
     private static function named(?array $clash): ?array
     {
         return null === $clash ? null : [$clash[0], $clash[1]->format('Y-m-d')];
+    }
+
+    /**
+     * Chaque rythme mensuel : chaque date, et chaque jour de la semaine à chaque rang.
+     *
+     * @return list<Rhythm>
+     */
+    private static function monthlyRhythms(): array
+    {
+        $rhythms = array_map(static fn (int $day): Rhythm => Rhythm::monthlyDate($day), range(1, 31));
+        foreach (range(1, 7) as $weekday) {
+            foreach ([1, 2, 3, 4, Rhythm::LAST] as $week) {
+                $rhythms[] = Rhythm::monthlyWeekday($weekday, $week);
+            }
+        }
+
+        return $rhythms;
     }
 
     /**

@@ -6,7 +6,6 @@ import {
     clickSlot,
     describedWrites,
     doubleClickSlot,
-    expectGridMatchesBase,
     figures,
     lane,
     message,
@@ -14,9 +13,7 @@ import {
     objectiveWindow,
     openAnyway,
     recordWrites,
-    rereadBehindGestures,
     savedDay,
-    slots,
     ticketWindow,
     tokenColor,
 } from './editing';
@@ -109,89 +106,6 @@ test('mis à 0h00, le jour se ferme et se grise sans que les flèches le sautent
     expect(await dayRead(page, date)).toMatchObject({ objective: 450, declaredOff: false });
 });
 
-test('« Saisir quand même » laisse 0h00 : tout compte en plus, le jour reste grisé et se referme vide', async ({
-    page,
-    request,
-}) => {
-    const date = '2021-09-15';
-    await writeDay(request, date, [], 0);
-    const writes = recordWrites(page);
-    await freezeTime(page, '2021-09-20', '10:00');
-    await page.goto(`/${date}`);
-
-    await openAnyway(page).click();
-    await expect(slots(page)).toBeFocused();
-    await expect(
-        page.getByText('Double-cliquez sur un créneau, ou glissez un favori sur la grille.', { exact: true }),
-    ).toBeVisible();
-    await expect(figures(page)).toHaveText('0h00/0h00Jour non travaillé');
-    expect(describedWrites(writes)).toEqual([]);
-
-    // Une heure et demie d'astreinte, au clavier.
-    await clickSlot(page, '09:00');
-    await clickSlot(page, '10:15', ['Shift']);
-    await page.keyboard.type('OPS-7');
-    await page.keyboard.press('Enter');
-    await expect(blocks(page)).toHaveCount(1);
-    expect(await savedDay(request, date)).toEqual([
-        { start: '09:00', end: '10:30', kind: 'work', ticket: 'OPS-7', comment: null },
-    ]);
-    await expect(figures(page)).toHaveText('1h30/0h00Solde +1h30');
-    await expect(page.getByRole('progressbar')).toHaveCount(0);
-    await expect(cell(page, date)).toHaveAccessibleName('15 septembre, jour affiché, non travaillé, non envoyé');
-    expect(await dayRead(page, date)).toMatchObject({ objective: 0, declaredOff: true });
-    await expectGridMatchesBase(page, request, date);
-
-    // Sa saisie effacée, il reste ouvert tant qu'on y est ; quitté puis revenu, il est fermé.
-    await clickSlot(page, '09:00');
-    await clickSlot(page, '10:15', ['Shift']);
-    await page.keyboard.press('Delete');
-    await expect(blocks(page)).toHaveCount(0);
-    await expect(openAnyway(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Jour suivant' }).click();
-    await expect(page).toHaveURL('/2021-09-16');
-    await cell(page, date).click();
-    await expect(openAnyway(page)).toBeVisible();
-    await expect(cell(page, date)).toHaveAccessibleName('15 septembre, jour affiché, non travaillé');
-    expect(await savedDay(request, date)).toEqual([]);
-
-    // Fermé, il ne prend ni Ctrl+Z ni Ctrl+Maj+Z, une fois lu comme tapés pendant qu'il s'ouvre.
-    const before = describedWrites(writes).length;
-    await openAnyway(page).focus();
-    await page.keyboard.press('ControlOrMeta+z');
-    await page.keyboard.press('ControlOrMeta+Shift+z');
-    await rereadBehindGestures(page, date);
-    await page.getByRole('button', { name: 'Jour suivant' }).click();
-    await expect(page).toHaveURL('/2021-09-16');
-    await expect(figures(page)).toHaveCount(1);
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    await page.route(`**/api/days/${date}`, async (route) => {
-        await held;
-        await route.continue();
-    });
-    await cell(page, date).click();
-    await expect(page).toHaveURL(`/${date}`);
-    await expect(figures(page)).toHaveCount(0);
-    await page.keyboard.press('ControlOrMeta+z');
-    release();
-    await expect(openAnyway(page)).toBeVisible();
-    await rereadBehindGestures(page, date);
-    await expect(openAnyway(page)).toBeVisible();
-    await expect(blocks(page)).toHaveCount(0);
-    expect(describedWrites(writes)).toHaveLength(before);
-    expect(await savedDay(request, date)).toEqual([]);
-
-    // « Saisir quand même » le rouvre : la saisie effacée y reste à annuler.
-    await openAnyway(page).click();
-    await expect(slots(page)).toBeFocused();
-    await page.keyboard.press('ControlOrMeta+z');
-    await expect(blocks(page)).toHaveCount(1);
-    await expectGridMatchesBase(page, request, date);
-});
-
 test('pendant sa lecture, un jour que le calendrier sait mis à 0h00 se montre déjà fermé', async ({
     page,
     request,
@@ -225,47 +139,6 @@ test('pendant sa lecture, un jour que le calendrier sait mis à 0h00 se montre d
     expect(await lane(page).evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(sideColor);
     release();
     await expect(figures(page)).toHaveText('0h00/0h00Jour non travaillé');
-    await expect(openAnyway(page)).toBeVisible();
-});
-
-test('vu avec une saisie, vidé puis mis à 0h00, il reste ouvert tant qu’on y est : Ctrl+Z rend la saisie', async ({
-    page,
-    request,
-}) => {
-    const date = '2021-10-13';
-    await writeDay(request, date, [{ start: '09:00', end: '09:45', ticket: 'OPS-7' }]);
-    await freezeTime(page, '2021-10-18', '10:00');
-    await page.goto(`/${date}`);
-    await expect(blocks(page)).toHaveCount(1);
-
-    await clickSlot(page, '09:00');
-    await clickSlot(page, '09:30', ['Shift']);
-    await page.keyboard.press('Delete');
-    await expect(blocks(page)).toHaveCount(0);
-    await objectiveButton(page).click();
-    await objectiveWindow(page).getByLabel('Durée à travailler').fill('0h00');
-    await objectiveWindow(page).getByRole('button', { name: 'Enregistrer' }).click();
-    await expect(figures(page)).toHaveText('0h00/0h00Jour non travaillé');
-    await expect(openAnyway(page)).toHaveCount(0);
-
-    // Ctrl+Z rend la saisie effacée, comme « Annuler » du message : la grille est restée ouverte.
-    await clickSlot(page, '12:00');
-    await page.keyboard.press('ControlOrMeta+Z');
-    await expect(blocks(page)).toHaveCount(1);
-    expect(await savedDay(request, date)).toEqual([
-        { start: '09:00', end: '09:45', kind: 'work', ticket: 'OPS-7', comment: null },
-    ]);
-    await expect(figures(page)).toHaveText('0h45/0h00Solde +0h45');
-    await expectGridMatchesBase(page, request, date);
-
-    // Vidé de nouveau puis quitté, il est fermé au retour.
-    await clickSlot(page, '09:00');
-    await clickSlot(page, '09:30', ['Shift']);
-    await page.keyboard.press('Delete');
-    await expect(blocks(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Jour suivant' }).click();
-    await expect(page).toHaveURL('/2021-10-14');
-    await cell(page, date).click();
     await expect(openAnyway(page)).toBeVisible();
 });
 

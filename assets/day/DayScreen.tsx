@@ -1,8 +1,8 @@
-import { type RefObject, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Address } from '../address';
 import { GeneralError } from '../components/Field';
-import { Toast } from '../components/Toast';
+import { MESSAGE_DURATION, Toast } from '../components/Toast';
 import type { FavoriteList } from '../favorites/favoriteList';
 import type { SelectionActions } from '../grid/actions';
 import { minuteOn } from '../grid/clock';
@@ -27,15 +27,17 @@ import { MonthCalendar } from './MonthCalendar';
 import { ObjectiveWindow } from './ObjectiveWindow';
 import { Recap } from './Recap';
 import { screenMemory } from './screenMemory';
-import { emptyHintStart } from './scroll';
+import { emptyHint } from './scroll';
 import { SendButton } from './SendButton';
 import { recapFates, SENDING_ANNOUNCE } from './sendView';
 import { SendWindow } from './SendWindow';
 import { TicketWindow } from './TicketWindow';
 import { useDayClosure, useOffDayFocus } from './useDayClosure';
+import { useDaySave, useLeaveDay } from './useDaySave';
 import { useDayNavigation } from './useDayNavigation';
 import { type Favorites, useFavorites } from './useFavorites';
-import { type BlockDropTarget, MESSAGE_DURATION, useGridEditing } from './useGridEditing';
+import type { BlockDropTarget } from './useGridDrag';
+import { useGridEditing } from './useGridEditing';
 import { useGridExits } from './useGridExits';
 import { useGridScroll } from './useGridScroll';
 import { useMonthMarks } from './useMonthMarks';
@@ -58,8 +60,6 @@ export interface DayConfig {
     readonly date: string;
     /** Le fuseau de l'utilisateur, celui du serveur (DAYTRACK_TIMEZONE). */
     readonly timezone: string;
-    /** Combien de jours devant aujourd'hui s'ouvrent. */
-    readonly futureDays: number;
     /**
      * Les jours travaillés des réglages au chargement de la page, en jours de la semaine
      * ISO : chaque journée lue les redit ensuite.
@@ -81,6 +81,7 @@ export function DayScreen({
     favorites,
     leaveRef,
     arrowsRef,
+    focusRef,
     readHabitual,
     onSettings,
     onSettingsArrow,
@@ -96,15 +97,17 @@ export function DayScreen({
     favorites: FavoriteList;
     /** L'objectif habituel des réglages, relu quand la fenêtre Objectif du jour s'ouvre. */
     readHabitual?: (() => Promise<number>) | undefined;
-    /** Ce qui enregistre les fenêtres ouvertes avant de quitter la journée ; la promesse dit si c'est fait. */
+    /** Ce qui enregistre la journée avant de la quitter pour les réglages ; la promesse dit si c'est fait (useLeaveDay). */
     leaveRef?: RefObject<() => Promise<boolean>>;
     /** Ce que la journée fait des flèches du navigateur, que l'application écoute. */
     arrowsRef?: RefObject<((address: Address) => void) | null>;
+    /** Rend le curseur à la journée : un bandeau qui part avec lui ne le laisse pas se perdre. */
+    focusRef?: RefObject<(() => void) | null>;
     /** Le bouton Réglages du pied de colonne. */
     onSettings?: () => void;
     /**
-     * La flèche du navigateur mène aux réglages, et les fenêtres se sont enregistrées : ils
-     * s'ouvrent sur ce jour. Sans elle, la page se recharge.
+     * La flèche du navigateur mène aux réglages, et tout s'est enregistré : ils s'ouvrent sur
+     * ce jour. Sans elle, la page se recharge.
      */
     onSettingsArrow?: (back: string) => void;
     /** « Mettre à jour le jeton », depuis le résultat d'un envoi que Jira a refusé. */
@@ -121,13 +124,15 @@ export function DayScreen({
     // La grille se place une fois, à l'ouverture de l'écran, sur le jour de l'adresse.
     const { scrollerRef, visibleTop } = useGridScroll(minuteOn(config.date, moment), memory);
     const windows = useOpenWindows();
-    const last = lastOpenDay(moment.date, config.futureDays);
+    const departure = useLeaveDay({ sessions, list: favorites, flush: windows.flush, leaveRef });
+    const last = lastOpenDay(moment.date);
     const { date, currentDate, shown, session, snapshot, go } = useDayNavigation({
         initial: config.date,
         last,
         sessions,
         visibleTop,
         flush: windows.flush,
+        leave: departure.leave,
         held: windows.held,
         arrowsRef,
         toSettings: onSettingsArrow,
@@ -179,6 +184,16 @@ export function DayScreen({
         openingDay: shown === null ? date : null,
     });
     const { offDay, openAnywayRef, returnFocus } = useOffDayFocus(closure, editing.focusGrid);
+    useEffect(() => {
+        if (focusRef === undefined) {
+            return;
+        }
+        focusRef.current = returnFocus;
+
+        return () => {
+            focusRef.current = null;
+        };
+    });
     const favoriteGestures = useFavorites({
         list: favorites,
         editing,
@@ -207,7 +222,18 @@ export function DayScreen({
         onJiraRefusal,
         onSendingChange,
     });
-    useWindowFlush(windows, { editing, favorites: favoriteGestures, objective, sending: send.sending, leaveRef });
+    useWindowFlush(windows, { editing, favorites: favoriteGestures, objective, sending: send.sending });
+    useDaySave({
+        date,
+        reading: session === null,
+        sessions,
+        list: favorites,
+        editing,
+        favorites: favoriteGestures,
+        objectiveOpen: objective.open,
+        flush: windows.flush,
+        sendOpen: send.openKind !== null || send.sending,
+    });
     useGridExits({
         editing,
         favorites: favoriteGestures,
@@ -216,8 +242,10 @@ export function DayScreen({
         objectiveOpen: objective.open,
     });
 
-    const hintStart =
-        shown !== null && 'session' in shown ? emptyHintStart(shown.top, now, closure.closed ? 4 : 2) : null;
+    const hint =
+        shown !== null && 'session' in shown
+            ? emptyHint(shown.top, now, closure.closed, day?.recurrencesHeld === true)
+            : null;
     const figures =
         day === null
             ? null
@@ -303,10 +331,11 @@ export function DayScreen({
                             />
                         }
                         onSettings={onSettings}
+                        settingsBusy={departure.leaving}
                     />
                     <main ref={setMain} className="relative flex min-w-0 flex-1 flex-col">
                         <DayGrid
-                            hintStart={hintStart}
+                            hint={hint}
                             drop={
                                 drag?.kind === 'favorite' && drag.quarter !== null
                                     ? { ticket: drag.favorite.ticket, quarter: drag.quarter }
@@ -357,7 +386,10 @@ export function DayScreen({
                             returnFocus={returnFocus}
                         />
                         {shown !== null && 'failed' in shown && (
-                            <GeneralError message="Cette journée ne se lit pas. Rechargez la page." instead />
+                            <GeneralError
+                                message="DayTrack n'a pas pu afficher cette journée. Rechargez la page."
+                                instead
+                            />
                         )}
                     </main>
                 </div>

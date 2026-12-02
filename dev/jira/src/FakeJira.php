@@ -6,7 +6,7 @@ namespace App\Dev\Jira;
  * Le Jira simulé du développement et des tests.
  *
  * Il répond aux appels que DayTrack fait à l'API REST v3 de Jira Cloud — le compte,
- * un ticket, une recherche, les saisies d'heures d'un ticket — avec les formes, les
+ * un ticket, les saisies d'heures d'un ticket — avec les formes, les
  * statuts et les exigences de Jira : un test vert contre lui doit le rester contre
  * un vrai. Là où Jira est strict, il l'est autant ; là où Jira laisse passer une
  * erreur sans rien dire, il la laisse passer aussi, et c'est au test de la voir.
@@ -22,7 +22,6 @@ final readonly class FakeJira
 {
     private const string API = '/rest/api/3/';
     private const string STARTED_FORMAT = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4}$/';
-    private const array ISSUE_FIELDS = ['summary', 'issuetype', 'parent', 'status', 'timetracking'];
     private const string REGISTRY_TOKEN = 'jeton-du-registre';
 
     /** Le nombre de saisies que Jira rend par page quand on ne le précise pas. */
@@ -121,7 +120,7 @@ final readonly class FakeJira
         return match (true) {
             'myself' === $route => Catalog::READ_USER,
             'GET' !== $method && 1 === preg_match('#^issue/[^/]+/worklog(/[^/]+)?$#', $route) => Catalog::WRITE_WORK,
-            'GET' === $method && 1 === preg_match('#^(issue/|search/jql$)#', $route) => Catalog::READ_WORK,
+            'GET' === $method && str_starts_with($route, 'issue/') => Catalog::READ_WORK,
             // La passerelle refuse ce qu'elle ne reconnaît pas pour une erreur de périmètre.
             default => null,
         };
@@ -226,10 +225,6 @@ final readonly class FakeJira
             ]);
         }
 
-        if ('search/jql' === $route && 'GET' === $request->method) {
-            return $this->search($request->query['jql'] ?? '', $request->query['fields'] ?? '');
-        }
-
         if (1 === preg_match('#^issue/([A-Z][A-Z0-9]*-[1-9]\d*)(/worklog(?:/(\d+))?)?$#', $route, $matches)) {
             $key = $matches[1];
 
@@ -240,7 +235,7 @@ final readonly class FakeJira
             $worklogId = $matches[3] ?? '';
 
             return match (true) {
-                !isset($matches[2]) && 'GET' === $request->method => new FakeJiraResponse(200, $this->issue($key, self::ISSUE_FIELDS)),
+                !isset($matches[2]) && 'GET' === $request->method => new FakeJiraResponse(200, $this->issue($key)),
                 isset($matches[2]) && '' === $worklogId && 'GET' === $request->method => $this->listWorklogs($key, $request->query),
                 isset($matches[2]) && '' === $worklogId && 'POST' === $request->method => $this->addWorklog($key, $request->body, $request->query, $account['id']),
                 '' !== $worklogId && 'PUT' === $request->method => $this->updateWorklog($key, $worklogId, $request->body, $request->query, $account['id']),
@@ -261,15 +256,13 @@ final readonly class FakeJira
     }
 
     /**
-     * @param list<string> $fields les champs demandés, parmi ISSUE_FIELDS
-     *
      * @return array<string, mixed>
      */
-    private function issue(string $key, array $fields): array
+    private function issue(string $key): array
     {
         $issue = Catalog::issue($key) ?? throw new \LogicException($key);
         $done = Catalog::isDone($key);
-        $all = [
+        $fields = [
             'summary' => $issue['summary'],
             'issuetype' => Catalog::issueType($issue['type']),
             'status' => [
@@ -287,47 +280,15 @@ final readonly class FakeJira
 
         if (isset($issue['parent'])) {
             $parent = Catalog::issue($issue['parent']) ?? throw new \LogicException($issue['parent']);
-            $all['parent'] = ['key' => $issue['parent'], 'fields' => ['summary' => $parent['summary'], 'issuetype' => Catalog::issueType($parent['type'])]];
+            $fields['parent'] = ['key' => $issue['parent'], 'fields' => ['summary' => $parent['summary'], 'issuetype' => Catalog::issueType($parent['type'])]];
         }
 
         return [
             'id' => Catalog::issueId($key),
             'key' => $key,
             'self' => $this->baseUrl.self::API.'issue/'.$key,
-            'fields' => (object) array_intersect_key($all, array_flip($fields)),
+            'fields' => (object) $fields,
         ];
-    }
-
-    /**
-     * La seule recherche que DayTrack fait : des tickets par leur identifiant,
-     * « issueKey in (SHOP-482, OPS-7) » ou « key = SHOP-482 ».
-     *
-     * Comme la recherche de Jira Cloud (/search/jql) : sans « fields », elle ne rend
-     * que l'identifiant numérique de chaque ticket. Un identifiant seul qui n'existe
-     * pas, ou une liste dont aucun n'existe, fait refuser la requête entière.
-     */
-    private function search(string $jql, string $fields): FakeJiraResponse
-    {
-        if (1 !== preg_match('/^\s*(?:issue)?key\s*(?:=\s*([A-Z0-9-]+)|in\s*\(([^)]*)\))\s*$/i', $jql, $matches)) {
-            return FakeJiraResponse::error(400, ['Le Jira simulé ne comprend que « issueKey in (…) » et « key = … ».']);
-        }
-
-        $keys = '' !== $matches[1] ? [$matches[1]] : self::split($matches[2]);
-        $known = array_values(array_filter($keys, $this->exists(...)));
-
-        if ([] === $known) {
-            return FakeJiraResponse::error(400, [\sprintf("An issue with key '%s' does not exist for field 'key'.", $keys[0] ?? '')]);
-        }
-
-        $requested = self::split($fields);
-        $requested = [] !== array_intersect(['*all', '*navigable'], $requested) ? self::ISSUE_FIELDS : array_values(array_intersect($requested, self::ISSUE_FIELDS));
-
-        $issues = array_map(
-            fn (string $key): array => [] === $requested ? ['id' => Catalog::issueId($key)] : $this->issue($key, $requested),
-            $known,
-        );
-
-        return new FakeJiraResponse(200, ['issues' => $issues, 'isLast' => true]);
     }
 
     /**
@@ -689,14 +650,6 @@ final readonly class FakeJira
 
         $offset ??= new \DateTimeImmutable($day.' 09:30', new \DateTimeZone(Catalog::TIME_ZONE))->format('O');
         $state->worklogs[] = new Worklog((string) $state->nextId++, Catalog::COLLEAGUE_ISSUE, Catalog::COLLEAGUE_ID, $day.'T09:30:00.000'.$offset, 1800);
-    }
-
-    /**
-     * @return list<string> les éléments non vides d'une liste séparée par des virgules
-     */
-    private static function split(string $list): array
-    {
-        return array_values(array_filter(array_map('trim', explode(',', $list)), static fn (string $item): bool => '' !== $item));
     }
 
     private static function isDocument(mixed $comment): bool

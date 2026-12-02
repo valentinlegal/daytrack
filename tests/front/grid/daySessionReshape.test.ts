@@ -180,7 +180,7 @@ describe('couper avec les suivantes', () => {
 
         // Collée ensuite, elle ne revient pas une seconde fois : le bloc se colle seul.
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         expect(shown(wednesday)).toEqual([['10:00', '10:30', 'work', 'SHOP-519', null]]);
         expect(server.allRecurrences()).toHaveLength(ids.length);
     });
@@ -215,9 +215,9 @@ describe('coller une récurrence coupée', () => {
         const wednesday = open(server, WEDNESDAY_21, memory);
 
         // Collé le mercredi 21 à 10:00, sur une sélection plus longue que le bloc.
-        const first = await wednesday.paste(selectQuarters([TEN, TEN + 15, TEN + 30, TEN + 45]), TUESDAY);
-        expect(first.outcome.kind).toBe('saved');
-        expect(first.pasted).toEqual([TEN, TEN + 15]);
+        const longer = selectQuarters([TEN, TEN + 15, TEN + 30, TEN + 45]);
+        expect((await wednesday.paste(longer, TUESDAY)).kind).toBe('saved');
+        expect(wednesday.settledSelection(longer).quarters).toEqual([TEN, TEN + 15]);
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         // Un mercredi sur deux, de 10:00 à 10:30.
         expect(born).toMatchObject({
@@ -236,7 +236,7 @@ describe('coller une récurrence coupée', () => {
         expect(rangesOf(server.read('2026-10-28').grid)).toEqual([]);
 
         const second = await wednesday.paste(selectQuarter(minutes('15:00')), TUESDAY);
-        expect(second.outcome.kind).toBe('saved');
+        expect(second.kind).toBe('saved');
         expect(shown(wednesday)).toContainEqual(['15:00', '15:30', 'work', 'SHOP-519', null]);
         expect(server.allRecurrences()).toHaveLength(ids.length + 1);
     });
@@ -246,7 +246,7 @@ describe('coller une récurrence coupée', () => {
         const { session } = await cutPoker(server);
         const result = await session.paste(selectQuarter(minutes('15:00')), TUESDAY);
 
-        expect(result.outcome.kind).toBe('saved');
+        expect(result.kind).toBe('saved');
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born).toMatchObject({ ...weekly([2], 2), start: '15:00', end: '15:30', firstDay: TUESDAY });
         expect(shown(session)).toEqual([['15:00', '15:30', 'work', 'SHOP-519', null, born?.id]]);
@@ -261,7 +261,7 @@ describe('coller une récurrence coupée', () => {
         const day = open(server, date, memory);
         const result = await day.paste(selectQuarter(TEN), TUESDAY);
 
-        expect(result.outcome.kind).toBe('saved');
+        expect(result.kind).toBe('saved');
         expect(shown(day)).toEqual([['10:00', '10:30', 'work', 'SHOP-519', null]]);
         expect(server.allRecurrences()).toHaveLength(ids.length);
         expect(day.clipboard()?.recurrence).toEqual(POKER_RULE);
@@ -319,23 +319,20 @@ describe('coller une récurrence coupée', () => {
 
         const result = await wednesday.paste(selectQuarter(TEN), TUESDAY);
         expect(result).toEqual({
-            outcome: {
-                kind: 'invalid',
-                violations: [
-                    {
-                        field: 'recurrence.rhythm',
-                        message: 'Ce créneau est déjà pris par la récurrence «\u{a0}Rétrospective\u{a0}».',
-                    },
-                ],
-            },
-            pasted: [],
+            kind: 'invalid',
+            violations: [
+                {
+                    field: 'recurrence.rhythm',
+                    message: 'Ce créneau est déjà pris par la récurrence «\u{a0}Rétrospective\u{a0}».',
+                },
+            ],
         });
         expect(server.read(WEDNESDAY_21)).toEqual(before);
         expect(server.allRecurrences()).toHaveLength(ids.length);
         expect(wednesday.clipboard()?.recurrence).toEqual(POKER_RULE);
 
         // Ailleurs, elle repart.
-        expect((await wednesday.paste(selectQuarter(minutes('15:00')), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(minutes('15:00')), TUESDAY)).kind).toBe('saved');
         expect(wednesday.clipboard()?.recurrence).toBeUndefined();
     });
 
@@ -344,11 +341,12 @@ describe('coller une récurrence coupée', () => {
         const { memory } = await cutPoker(server);
         const wednesday = open(server, WEDNESDAY_21, memory);
 
-        expect((await wednesday.paste(selectQuarter(Quarter.LAST), TUESDAY)).outcome.kind).toBe('overflow');
+        expect((await wednesday.paste(selectQuarter(Quarter.LAST), TUESDAY)).kind).toBe('overflow');
         expect(wednesday.clipboard()?.recurrence).toEqual(POKER_RULE);
         // Jusqu'à 20:00 pile, elle repart.
-        const result = await wednesday.paste(selectQuarter(Quarter.LAST - Quarter.MINUTES), TUESDAY);
-        expect(result.pasted).toEqual([Quarter.LAST - Quarter.MINUTES, Quarter.LAST]);
+        const late = selectQuarter(Quarter.LAST - Quarter.MINUTES);
+        expect((await wednesday.paste(late, TUESDAY)).kind).toBe('saved');
+        expect(wednesday.settledSelection(late).quarters).toEqual([Quarter.LAST - Quarter.MINUTES, Quarter.LAST]);
         expect(shown(wednesday)).toEqual([['19:30', '20:00', 'work', 'SHOP-519', null, expect.any(String)]]);
     });
 
@@ -365,7 +363,7 @@ describe('coller une récurrence coupée', () => {
             const { server, ids } = tuesday([[POKER, rule]], TUESDAY);
             const { memory } = await cutPoker(server);
             const day = open(server, date, memory);
-            expect((await day.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+            expect((await day.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
             const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
             expect(born).toMatchObject({ ...expected, firstDay: date, start: '10:00', end: '10:30' });
@@ -384,7 +382,7 @@ describe('coller une récurrence coupée', () => {
         // Le mercredi, et aujourd'hui : avant la coupe.
         for (const date of [WEDNESDAY, TUESDAY]) {
             const day = open(server, date, memory);
-            expect((await day.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+            expect((await day.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
             expect(shown(day)).toEqual([
                 ['09:00', '09:15', 'work', 'OPS-12', 'Daily', ids[0]],
                 ['10:00', '10:15', 'work', 'OPS-12', 'Daily'],
@@ -394,7 +392,7 @@ describe('coller une récurrence coupée', () => {
         }
 
         // Le jour de la coupe, elle repart.
-        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born).toMatchObject({ firstDay: THURSDAY, start: '10:00', end: '10:15', weekdays: WEEK });
     });
@@ -416,13 +414,13 @@ describe('coller une récurrence coupée', () => {
         server.setWorkingDays([1, 3, 5]);
 
         const wednesday = open(server, WEDNESDAY, daily);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born).toMatchObject({ firstDay: WEDNESDAY, start: '10:00', weekdays: [1, 3, 5] });
 
         // La revue ne garde aucun jour : elle attend.
         const other = open(server, WEDNESDAY, reviewed);
-        expect((await other.paste(selectQuarter(minutes('15:00')), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await other.paste(selectQuarter(minutes('15:00')), TUESDAY)).kind).toBe('saved');
         expect(shown(other)).toContainEqual(['15:00', '15:15', 'work', 'OPS-7', 'Revue']);
         expect(server.allRecurrences()).toHaveLength(ids.length + 1);
         expect(other.clipboard()?.recurrence).toEqual(weeklyRule([2, 4]));
@@ -474,7 +472,7 @@ describe('déplacer une récurrence garde ses fois effacées ou détachées', ()
     it('collée au même rythme, la nouvelle reprend les fois sautées après le jour du collage, et la coupée garde les siennes', async () => {
         const { server, ids, memory } = await skippedThenCut();
         const today = open(server, TUESDAY, memory);
-        expect((await today.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await today.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born).toMatchObject({ firstDay: TUESDAY, start: '10:00', skipped: [THURSDAY, FRIDAY] });
@@ -492,7 +490,7 @@ describe('déplacer une récurrence garde ses fois effacées ou détachées', ()
     it('collée le jour d’une fois effacée, elle s’y pose : ce jour-là, le collage la remet', async () => {
         const { server, ids, memory } = await skippedThenCut();
         const friday = open(server, FRIDAY, memory);
-        expect((await friday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await friday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born?.skipped).toBeUndefined();
@@ -505,7 +503,7 @@ describe('déplacer une récurrence garde ses fois effacées ou détachées', ()
         // Le lundi décoché depuis : du mardi au vendredi.
         server.setWorkingDays([2, 3, 4, 5]);
         const today = open(server, TUESDAY, memory);
-        expect((await today.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await today.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
         const born = server.allRecurrences().find((recurrence) => !ids.includes(recurrence.id));
         expect(born).toMatchObject({ weekdays: [2, 3, 4, 5] });
@@ -603,9 +601,9 @@ describe('un seul collage emporte la récurrence coupée', () => {
         expect(memory.clipboard.read()?.recurrence).toBeUndefined();
 
         const thursday = open(server, THURSDAY_22, memory);
-        expect((await thursday.paste(selectQuarter(minutes('14:00')), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await thursday.paste(selectQuarter(minutes('14:00')), TUESDAY)).kind).toBe('saved');
         slow.release();
-        expect((await pasting).outcome.kind).toBe('saved');
+        expect((await pasting).kind).toBe('saved');
 
         expect(server.allRecurrences()).toHaveLength(ids.length + 1);
         expect(shown(thursday)).toEqual([['14:00', '14:30', 'work', 'SHOP-519', null]]);
@@ -621,13 +619,13 @@ describe('un seul collage emporte la récurrence coupée', () => {
         const { memory } = await cutPoker(server);
         const kept = memory.clipboard.read();
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('invalid');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('invalid');
         expect(memory.clipboard.read()).toBe(kept);
 
         server.changeSlots(WEDNESDAY_21, server.read(WEDNESDAY_21).version, [
             { start: '16:00', end: '16:15', kind: 'work', ticket: 'OPS-9', comment: null },
         ]);
-        expect((await wednesday.paste(selectQuarter(minutes('15:00')), TUESDAY)).outcome.kind).toBe('stale');
+        expect((await wednesday.paste(selectQuarter(minutes('15:00')), TUESDAY)).kind).toBe('stale');
         expect(memory.clipboard.read()).toBe(kept);
     });
 
@@ -645,7 +643,7 @@ describe('un seul collage emporte la récurrence coupée', () => {
                     : Promise.resolve(handle());
             });
             const wednesday = new DaySession(server.read(WEDNESDAY_21), lost, memory);
-            expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('failed');
+            expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('failed');
             expect(server.allRecurrences()).toHaveLength(ids.length + (passes ? 1 : 0));
             expect(memory.clipboard.read()).toEqual({
                 cells: [
@@ -678,7 +676,7 @@ describe('un seul collage emporte la récurrence coupée', () => {
         const other = open(server, '2026-10-28', memory);
         const copied = await other.copy(selectQuarters([minutes('10:15')]));
         slow.release();
-        expect((await pasting).outcome.kind).toBe('invalid');
+        expect((await pasting).kind).toBe('invalid');
 
         expect(memory.clipboard.read()).toBe(copied);
         expect(copied?.recurrence).toBeUndefined();
@@ -723,11 +721,11 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         expect((await tue.undo()).kind).toBe('saved');
         expect(server.recurrence(ids[0] ?? '')?.until).toBeNull();
         slow.release();
-        expect((await pasting).outcome.kind).toBe('invalid');
+        expect((await pasting).kind).toBe('invalid');
         expect(memory.clipboard.read()?.recurrence).toBeUndefined();
 
         const thursday = open(server, THURSDAY_22, memory);
-        expect((await thursday.paste(selectQuarter(minutes('14:00')), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await thursday.paste(selectQuarter(minutes('14:00')), TUESDAY)).kind).toBe('saved');
         expect(shown(thursday)).toEqual([['14:00', '14:30', 'work', 'SHOP-519', null]]);
         expect(server.allRecurrences()).toHaveLength(ids.length);
     });
@@ -736,7 +734,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         const { server, ids } = tuesday();
         const { memory, session: tue } = await cutPoker(server);
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         expect((await wednesday.undo()).kind).toBe('saved');
         expect((await tue.undo()).kind).toBe('saved');
         const before = server.allRecurrences();
@@ -763,7 +761,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         const { server, ids } = tuesday();
         const { memory, session: tue } = await cutPoker(server);
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         const before = server.allRecurrences();
 
         expect(await tue.undo()).toEqual({
@@ -793,12 +791,10 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
             throw new Error('Rien n’est coupé.');
         }
         twin.clipboard.write(cut);
-        expect((await open(server, WEDNESDAY_21, memory).paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe(
-            'saved',
-        );
+        expect((await open(server, WEDNESDAY_21, memory).paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
         const thursday = open(server, THURSDAY_22, twin);
-        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).outcome).toEqual({
+        expect(await thursday.paste(selectQuarter(TEN), TUESDAY)).toEqual({
             kind: 'invalid',
             violations: [
                 {
@@ -808,7 +804,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
             ],
         });
         expect(twin.clipboard.read()?.recurrence).toBeUndefined();
-        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         expect(shown(thursday)).toEqual([['10:00', '10:30', 'work', 'SHOP-519', null]]);
         expect(server.allRecurrences()).toHaveLength(ids.length + 1);
     });
@@ -817,7 +813,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         const { server } = tuesday();
         const { memory, session: tue } = await cutPoker(server);
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         // Recoupée le jour même de ce collage, puis collée le jeudi.
         expect(
             (
@@ -829,7 +825,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
             ).kind,
         ).toBe('saved');
         const thursday = open(server, THURSDAY_22, memory);
-        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await thursday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
 
         expect(await tue.undo()).toEqual({
             kind: 'invalid',
@@ -955,11 +951,11 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         }
         twin.clipboard.write(cut);
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         expect((await wednesday.undo()).kind).toBe('saved');
         // Le collage du mercredi annulé, l'onglet dupliqué colle la même coupe le vendredi.
         const friday = open(server, '2026-10-23', twin);
-        expect((await friday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await friday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         const before = server.allRecurrences();
 
         expect(await wednesday.redo()).toEqual({
@@ -983,7 +979,7 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         const { server } = tuesday();
         const { memory, session: tue } = await cutPoker(server);
         const wednesday = open(server, WEDNESDAY_21, memory);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         const moved = server.allRecurrences().at(-1);
         // Le jour même, elle change de commentaire avec les suivantes : retirée, une autre la remplace.
         expect(
@@ -1017,14 +1013,14 @@ describe('une récurrence déplacée ne revit jamais à ses deux places', () => 
         expect((await tue.undo()).kind).toBe('saved');
 
         const wednesday = open(server, WEDNESDAY_21, twin);
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome).toEqual({
+        expect(await wednesday.paste(selectQuarter(TEN), TUESDAY)).toEqual({
             kind: 'invalid',
             violations: [
                 { field: 'follows', message: "La coupe de cette récurrence a été annulée. Rien n'est collé." },
             ],
         });
         expect(twin.clipboard.read()?.recurrence).toBeUndefined();
-        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).outcome.kind).toBe('saved');
+        expect((await wednesday.paste(selectQuarter(TEN), TUESDAY)).kind).toBe('saved');
         expect(shown(wednesday)).toEqual([['10:00', '10:30', 'work', 'SHOP-519', null]]);
         expect(server.allRecurrences()).toHaveLength(ids.length);
     });

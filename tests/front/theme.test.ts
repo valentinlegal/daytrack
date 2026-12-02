@@ -46,7 +46,7 @@ describe('readPreference', () => {
     it('rend « Système » pour tout ce qui n’est pas un choix connu', () => {
         fc.assert(
             fc.property(fc.option(fc.string()), (stored) => {
-                const preference = readPreference({ getItem: () => stored });
+                const preference = readPreference(() => ({ getItem: () => stored }));
 
                 expect(preference).toBe(stored === 'light' || stored === 'dark' ? stored : 'system');
             }),
@@ -54,7 +54,7 @@ describe('readPreference', () => {
     });
 
     it('rend « Système » quand le navigateur refuse le stockage', () => {
-        const preference = readPreference(memoryStorage({ refuse: true }));
+        const preference = readPreference(() => memoryStorage({ refuse: true }));
 
         expect(preference).toBe('system');
     });
@@ -140,7 +140,7 @@ describe('followTheme', () => {
 
         choosePreference(window, 'system');
         expect(document.documentElement.dataset.theme).toBe('light');
-        expect(readPreference(localStorage)).toBe('system');
+        expect(readPreference(() => localStorage)).toBe('system');
 
         stopListening();
         stop();

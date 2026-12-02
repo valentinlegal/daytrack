@@ -282,15 +282,27 @@
         --ty-id: var(--pause-ink);
     }
 
-    /* La liste des favoris qui défile. */
+    /* La liste des favoris qui défile. La carte qui prend le curseur s'arrête hors des fondus. */
     .favorites-scroll {
+        scroll-padding-block: var(--s-6);
         scrollbar-width: thin;
         scrollbar-color: var(--line-strong) transparent;
     }
 
-    /* Elle déborde : un fondu de --s-6 en bas, tant qu'il reste à voir. Seule l'opacité du masque compte. */
-    .favorites-fade {
-        mask-image: linear-gradient(to bottom, var(--bg) calc(100% - var(--s-6)), transparent);
+    /*
+     * Elle déborde : un fondu de --s-6 du côté où il reste à voir, en haut, en bas ou des
+     * deux côtés. Seule l'opacité du masque compte.
+     */
+    .favorites-fade-top {
+        mask-image: linear-gradient(transparent, var(--bg) var(--s-6));
+    }
+
+    .favorites-fade-bottom {
+        mask-image: linear-gradient(var(--bg) calc(100% - var(--s-6)), transparent);
+    }
+
+    .favorites-fade-top.favorites-fade-bottom {
+        mask-image: linear-gradient(transparent, var(--bg) var(--s-6), var(--bg) calc(100% - var(--s-6)), transparent);
     }
 
     /*

@@ -6,7 +6,7 @@ use App\Database\LockedTransaction;
 use App\Entity\Day;
 use App\Entity\Recurrence;
 use App\Entity\RecurrenceSkip;
-use App\Recurrence\RecurrenceClash;
+use App\Recurrence\ClashGuard;
 use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
 use App\Recurrence\RecurrenceRefused;
@@ -47,6 +47,8 @@ final readonly class DayWriter
         private RecurrenceForecast $forecast,
         private SendClosure $closure,
         private DaySendRepository $sends,
+        private ClashGuard $guard,
+        private DayOpener $opener,
     ) {
     }
 
@@ -96,18 +98,11 @@ final readonly class DayWriter
             // Une récurrence déplacée — coupée avec les suivantes, puis collée ailleurs — ne revit
             // pas à ses deux places : annuler la coupe attend qu'on ait annulé le collage, et
             // rétablir le collage, qu'on ait rétabli la coupe. Le geste se refuse, et dit lequel.
+            $prolonged = [];
             foreach ($rewinds as $rewind) {
                 if (self::isLonger($rewind->to, $rewind->from)) {
+                    $prolonged[] = $read[$rewind->recurrence->toRfc4122()];
                     $this->assertMoved($read[$rewind->recurrence->toRfc4122()], $read);
-                }
-            }
-            // Une fin rendue qui la prolonge ne la ramène pas sur un créneau qu'une autre a pris
-            // depuis : jamais deux récurrences sur un créneau. Le geste se refuse comme sur des
-            // créneaux changés ailleurs, sans rien écrire.
-            foreach ($rewinds as $rewind) {
-                if (self::isLonger($rewind->to, $rewind->from)
-                    && null !== RecurrenceClash::earliest($read[$rewind->recurrence->toRfc4122()], $this->recurrences->findAll(), $this->calendar->today(), $this->recurrences->skippedAfter($this->calendar->today()), $this->sends->closedAfter($this->calendar->today()))) {
-                    throw new StaleDay();
                 }
             }
             // Annuler ne relie un quart d'heure qu'à une récurrence qui tombe ce jour-là.
@@ -117,7 +112,9 @@ final readonly class DayWriter
                 }
             }
             $relinks = array_map(static fn (Uuid $id): Recurrence => $read[$id->toRfc4122()], $links);
-            $this->assertRelinkFree($date, $relinks);
+            // Ni une fin rendue qui la prolonge, ni une fois sautée qu'il relie, ne la ramènent sur
+            // un créneau qu'une autre a pris depuis : jamais deux récurrences sur un créneau.
+            $this->guard->assertReturnFree($date, $prolonged, $relinks);
             $returned = $this->returned($day, $date, $relinks);
             $this->changeOccurrences($day, $date, array_replace($changes, array_fill_keys(array_keys($returned), null)), array_diff_key($relinks, $returned), $planned, $restores);
             $this->returnToSeries($day, $date, $returned);
@@ -200,7 +197,7 @@ final readonly class DayWriter
                 $new = new Recurrence($content, min([Quarter::DAY_END, ...$starts]), max([Quarter::FIRST, ...$starts]) + Quarter::MINUTES, $spec->rhythm, $date, $spec->until, max($date, $today));
                 $source = $this->followed($follows, $new, $date);
                 $carried = $this->carriedFrom($source, $new, $date);
-                $this->assertFree($new, $carried);
+                $this->guard->assertFree($new, $carried);
                 if (null !== $source) {
                     $new->follow($source);
                 }
@@ -267,7 +264,7 @@ final readonly class DayWriter
             // reviendront avec son objectif. Annuler la coupe les laisse à la nouvelle, retirée,
             // où elles ne comptent plus : rétablir la refait telle quelle.
             $carried = $spec->rhythm->equals($old->rhythm()) ? $this->recurrences->skipsAfter($old, $date) : [];
-            $this->assertFree($new, $carried);
+            $this->guard->assertFree($new, $carried);
             // Une collée remplacée le jour même de son collage, retirée, passe la main : la nouvelle
             // continue sa coupée, et ne revit pas avec elle (assertMoved).
             if ($date <= $old->firstDay && null !== $old->follows) {
@@ -318,7 +315,7 @@ final readonly class DayWriter
             if (null !== $spec) {
                 $new = new Recurrence($old->content(), $old->start, $old->end, $spec->rhythm, $tomorrow, $spec->until, $today);
                 $this->assertMovedLonger($old, $before, $new);
-                $this->assertFree($new);
+                $this->guard->assertFree($new);
                 $this->entityManager->persist($new);
                 $untils[] = UntilChange::of($new, $new->withdrawnUntil());
             }
@@ -367,7 +364,7 @@ final readonly class DayWriter
      * Les fois sautées qu'une récurrence collée reprend de la coupée dont elle vient : celles
      * d'après le jour du collage, si la coupée revient au même rythme ; aucune sinon. Celle du
      * jour même ne se reprend pas : le collage y pose la nouvelle, et la compter libre cacherait
-     * un créneau pris ce jour-là (assertFree).
+     * un créneau pris ce jour-là (ClashGuard::assertFree).
      *
      * @return list<RecurrenceSkip>
      */
@@ -619,28 +616,20 @@ final readonly class DayWriter
     }
 
     /**
-     * Mise à 0h00, la journée perd les blocs que ses récurrences y ont posés — ceux qui
-     * portent leur flèche —, sans toucher à ses autres saisies ; un jour à venir ne prévoit
-     * plus rien. Chaque récurrence retirée, posée ou prévue, le retient, pour le jour où la
-     * journée reviendra à un objectif : un congé posé d'avance puis annulé une fois le jour
-     * venu retrouve ce que la fenêtre de l'objectif annonçait retirer.
+     * Mise à 0h00, la journée perd les blocs que ses récurrences y ont posés
+     * (Day::withdrawOccurrences) ; un jour à venir ne prévoit plus rien. Chaque récurrence
+     * retirée, posée ou prévue, le retient, pour le jour où la journée reviendra à un
+     * objectif : un congé posé d'avance puis annulé une fois le jour venu retrouve ce que la
+     * fenêtre de l'objectif annonçait retirer.
      *
      * @param array<int, Recurrence> $planned les fois prévues avant le 0h00, par quart d'heure
      */
     private function holdOccurrences(Day $day, \DateTimeImmutable $date, array $planned): void
     {
-        $removed = [];
         $held = [];
-        foreach ($planned as $recurrence) {
+        foreach ([...$planned, ...$day->withdrawOccurrences()] as $recurrence) {
             $held[spl_object_id($recurrence)] = $recurrence;
         }
-        foreach ($day->linkedQuarters() as $start => $recurrence) {
-            if ($recurrence->reaches($date)) {
-                $removed[$start] = null;
-                $held[spl_object_id($recurrence)] = $recurrence;
-            }
-        }
-        $day->change($removed);
         foreach ($held as $recurrence) {
             $this->recurrences->hold($recurrence, $date);
         }
@@ -658,8 +647,7 @@ final readonly class DayWriter
             if (!$recurrence->fallsOn($date) || $this->forecast->plans($recurrence, $day, $date)) {
                 continue;
             }
-            $free = array_values(array_filter($recurrence->quarters(), static fn (int $start): bool => !$day->holds($start)));
-            $day->change(array_fill_keys($free, $recurrence->content()), array_fill_keys($free, $recurrence));
+            RecurrencePoser::poseFree($day, $recurrence);
         }
     }
 
@@ -776,7 +764,7 @@ final readonly class DayWriter
             // l'ordre où la prévision les place (RecurrenceForecast) : sinon c'est elle qui s'y
             // montrerait de nouveau, et rétablir ne referait rien.
             $yields = !isset($saved[$start]) && ($restores && null !== $content
-                || null !== $link && $this->forecast->plans($link, $day, $date) && $link->id->toRfc4122() < $before->id->toRfc4122());
+                || null !== $link && $this->forecast->plans($link, $day, $date) && Recurrence::olderFirst($link, $before) < 0);
             if (!$yields) {
                 $detached[spl_object_id($before)] = $before;
             }
@@ -833,9 +821,8 @@ final readonly class DayWriter
     }
 
     /**
-     * Les jours se choisissent parmi les jours travaillés des réglages. Un jour décoché depuis
-     * reste à la récurrence remplacée qui l'avait déjà : sa fenêtre la change encore, et le
-     * poseur ne pose rien un jour non travaillé. Un jour non travaillé nouveau se refuse.
+     * Un jour décoché depuis reste à la récurrence remplacée qui l'avait déjà : sa fenêtre la
+     * change encore, et le poseur ne pose rien un jour non travaillé (RecurrenceSpec::refusalOn).
      *
      * @throws RecurrenceRefused
      */
@@ -843,46 +830,9 @@ final readonly class DayWriter
     {
         // Sa définition ne change jamais : lue hors du verrou, elle vaut encore dessous.
         $kept = null === $replaces ? [] : ($this->recurrences->byId($replaces->id)?->rhythm()->weekdays ?? []);
-        $working = $this->settings->workingDays();
-        foreach ($spec->rhythm->weekdays as $weekday) {
-            if (!\in_array($weekday, $working, true) && !\in_array($weekday, $kept, true)) {
-                throw RecurrenceRefused::notWorking($weekday);
-            }
-        }
-        if (!$spec->rhythm->permittedBy($date)) {
-            throw RecurrenceRefused::notPermitted();
-        }
-        if (null !== $spec->until && $spec->until < $date) {
-            throw RecurrenceRefused::endsBefore($date, $this->calendar->today());
-        }
-    }
-
-    /**
-     * Jamais deux récurrences sur un créneau : celle qu'on crée, ou qu'on prolonge, se refuse
-     * si une autre y revient un même jour (RecurrenceClash). Jugé sous le verrou, sur toutes
-     * les récurrences telles que ce geste les laisse : deux onglets qui en créent une chacun
-     * au même instant passent l'un après l'autre, et le second voit la première.
-     *
-     * @param list<RecurrenceSkip> $carried les fois sautées qu'elle reprend d'une autre, pas encore écrites
-     *
-     * @throws RecurrenceRefused
-     */
-    private function assertFree(Recurrence $candidate, array $carried = []): void
-    {
-        // Après aujourd'hui : un jour déjà venu ne reçoit plus rien d'aucune, ni un jour à venir
-        // déjà envoyé. Une fois détachée ou effacée ne prend plus son créneau ; retenue par un
-        // 0h00, elle le garde.
-        $today = $this->calendar->today();
-        $skipped = $this->recurrences->skippedAfter($today);
-        foreach ($carried as $skip) {
-            $day = $skip->date->format('Y-m-d');
-            if (!$skip->held && $day > $today->format('Y-m-d')) {
-                $skipped[$candidate->id->toRfc4122()][] = $day;
-            }
-        }
-        $clash = RecurrenceClash::earliest($candidate, $this->recurrences->findAll(), $today, $skipped, $this->sends->closedAfter($today));
-        if (null !== $clash) {
-            throw RecurrenceRefused::taken($clash[0]);
+        $refusal = $spec->refusalOn($date, $this->settings->workingDays(), $kept, $this->calendar->today());
+        if (null !== $refusal) {
+            throw $refusal;
         }
     }
 
@@ -895,41 +845,7 @@ final readonly class DayWriter
     private function assertFreeLonger(Recurrence $recurrence, ?\DateTimeImmutable $before): void
     {
         if (self::isLonger($recurrence->until, $before)) {
-            $this->assertFree($recurrence);
-        }
-    }
-
-    /**
-     * Une fois sautée « cette fois seulement » a libéré son créneau, qu'une autre a pu prendre
-     * depuis (assertFree). Annuler qui la relie ne l'y ramène pas : jamais deux récurrences sur
-     * un créneau. Le geste se refuse comme sur des créneaux changés ailleurs, sans rien écrire.
-     * Après aujourd'hui seulement : un jour déjà venu ne reçoit plus rien d'aucune. Deux
-     * récurrences nées avant ce refus, qui se croisaient déjà, restent telles quelles
-     * (RecurrenceClash::takenWhileSkipped).
-     *
-     * @param array<int, Recurrence> $links
-     *
-     * @throws StaleDay
-     */
-    private function assertRelinkFree(\DateTimeImmutable $date, array $links): void
-    {
-        $today = $this->calendar->today();
-        if ($date <= $today || [] === $links) {
-            return;
-        }
-        $skipped = $this->recurrences->skippedAfter($today);
-        $day = $date->format('Y-m-d');
-        $checked = [];
-        foreach ($links as $recurrence) {
-            $id = $recurrence->id->toRfc4122();
-            if (isset($checked[$id])) {
-                continue;
-            }
-            $checked[$id] = true;
-            if (\in_array($day, $skipped[$id] ?? [], true)
-                && null !== RecurrenceClash::takenWhileSkipped($recurrence, $this->recurrences->findAll(), $date, $today, $skipped, $this->sends->closedAfter($today))) {
-                throw new StaleDay();
-            }
+            $this->guard->assertFree($recurrence);
         }
     }
 
@@ -979,21 +895,7 @@ final readonly class DayWriter
     private function write(\DateTimeImmutable $date, int $version, bool $creates, \Closure $gesture): ?Day
     {
         return $this->transaction->run($this->days, function () use ($date, $version, $creates, $gesture): ?Day {
-            // Sous le verrou, deux écritures simultanées passent l'une après l'autre, et
-            // la seconde voit la version de la première.
-            $day = $this->days->findWithSlots($date);
-            if (null !== $day) {
-                // Chargée plus tôt dans la requête, elle n'a pas forcément sa dernière version.
-                $this->entityManager->refresh($day);
-            }
-            // Les récurrences aussi : un créneau pris se juge sur leurs fins du moment.
-            $this->recurrences->refreshAll();
-            // Ce que l'onglet a vu : la journée, ses fois prévues et ses liens qui n'y vont plus,
-            // que la version dit aussi.
-            $planned = $this->forecast->on($day, $date);
-            if (DayVersion::of($day, $planned) !== $version) {
-                throw new StaleDay();
-            }
+            [$day, $planned] = $this->opener->open($date, $version);
 
             $born = null === $day;
             $closed = false;
@@ -1006,20 +908,7 @@ final readonly class DayWriter
                 $this->closure->forget($day);
                 $closed = $this->sends->closesToRecurrences($day);
             }
-            if (null === $day) {
-                // Lu sous le verrou : un objectif habituel changé dans un autre onglet
-                // vaut pour la journée qui naît ici.
-                $day = new Day($date, $this->settings->habitualObjective());
-            } else {
-                $this->days->advance($date);
-                // La version vient d'avancer dans la base, pas dans l'objet déjà chargé.
-                $this->entityManager->refresh($day);
-                // Vide et sans objectif choisi, elle reprend l'habituel du moment, comme
-                // une journée qui naît.
-                if ($day->followsHabitual()) {
-                    $day->objective = $this->settings->habitualObjective();
-                }
-            }
+            $day = $this->opener->toChange($day, $date);
 
             $gesture($day, $planned);
 

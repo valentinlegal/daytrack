@@ -39,6 +39,7 @@ describe('figuresLine', () => {
         expect(figuresLine(dayFigures(worked([]), 0, null), 0, 'past', false)).toMatchObject({
             working: false,
             worked: 0,
+            tail: { kind: 'off' },
         });
     });
 
@@ -66,7 +67,7 @@ describe('figuresLine', () => {
         expect(figuresLine(dayFigures(worked([]), 0, null), 0, 'past', false, true)).toMatchObject({
             working: false,
             declaredOff: false,
-            tail: { kind: 'balance', balance: 0 },
+            tail: { kind: 'off' },
         });
     });
 

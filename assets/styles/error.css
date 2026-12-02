@@ -1,0 +1,169 @@
+/*
+ * La page d'une erreur : celle que rend le serveur
+ * (templates/bundles/TwigBundle/Exception/error.html.twig) et l'erreur d'affichage
+ * (assets/ScreenError.tsx). Une page unie, sans carte ni cadre : la colonne au milieu de
+ * l'écran, le texte calé à gauche.
+ *
+ * La page du serveur n'a ni Tailwind ni React (error-page.css) : chaque élément est décrit
+ * ici en entier, sans compter sur la remise à zéro de Tailwind. Ses boutons sont des liens
+ * à l'apparence du bouton de DayTrack (assets/components/Button.tsx), secondaire ou
+ * principal, à la hauteur de ceux de la barre.
+ */
+
+@layer components {
+    /* Toute la fenêtre, qui défile si la colonne la dépasse : centrée par ses marges, la
+       colonne n'est jamais coupée en haut. */
+    .error-page {
+        --error-logo-size: calc(var(--s-7) + var(--s-2));
+        --error-line: calc(var(--s-half) / 2);
+
+        position: fixed;
+        box-sizing: border-box;
+        display: flex;
+        overflow: auto;
+        inset: 0;
+        padding: var(--s-7) var(--s-4);
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--f-ui);
+        font-size: var(--t-md);
+        line-height: var(--lh);
+        -webkit-font-smoothing: antialiased;
+    }
+
+    .error-column {
+        display: flex;
+        width: var(--w-pop);
+        max-width: 100%;
+        flex-direction: column;
+        margin: auto;
+        gap: var(--s-6);
+    }
+
+    .error-logo {
+        display: block;
+        flex: none;
+        width: var(--error-logo-size);
+        height: var(--error-logo-size);
+        color: var(--ink);
+    }
+
+    .error-logo-frame {
+        fill: var(--bg);
+        stroke: currentcolor;
+    }
+
+    .error-message {
+        display: flex;
+        flex-direction: column;
+        gap: var(--s-5);
+    }
+
+    .error-heading {
+        display: flex;
+        flex-direction: column;
+        gap: var(--s-1);
+    }
+
+    .error-code {
+        margin: 0;
+        color: var(--ink-3);
+        font-family: var(--f-mono);
+        font-size: var(--t-sm);
+    }
+
+    .error-title {
+        margin: 0;
+        font-size: var(--t-xl);
+        font-weight: var(--fw-bold);
+    }
+
+    /* La phrase remonte vers le titre : --s-3 entre eux, --s-5 avant les boutons. */
+    .error-lead {
+        --error-lead-pull: calc(var(--s-2) * -1);
+
+        margin: 0;
+        margin-top: var(--error-lead-pull);
+        color: var(--ink-2);
+        font-size: var(--t-lg);
+    }
+
+    /* Seul, le bouton se cale à gauche ; à deux, l'action principale passe à droite. */
+    .error-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-2);
+    }
+
+    .error-button {
+        box-sizing: border-box;
+        display: inline-flex;
+        height: var(--h-ctl);
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        padding: 0 var(--s-3);
+        border: var(--error-line) solid var(--line-strong);
+        border-radius: var(--r-2);
+        background: var(--bg-raise);
+        color: var(--ink);
+        font-size: var(--t-md);
+        font-weight: var(--fw-medium);
+        text-decoration: none;
+        white-space: nowrap;
+        user-select: none;
+        transition-duration: var(--dur-fast);
+        transition-property: background-color, border-color;
+        transition-timing-function: var(--ease);
+    }
+
+    .error-button:hover {
+        background: var(--bg-hover);
+    }
+
+    .error-button-primary {
+        border-color: var(--btn);
+        background: var(--btn);
+        color: var(--on-btn);
+    }
+
+    .error-button-primary:hover {
+        border-color: var(--btn-hover);
+        background: var(--btn-hover);
+    }
+
+    .error-button:focus-visible {
+        outline: var(--ring) solid var(--focus);
+        outline-offset: var(--ring);
+    }
+
+    .error-foot {
+        display: flex;
+        flex-direction: column;
+        margin-top: var(--s-3);
+        gap: var(--s-3);
+    }
+
+    .error-foot p {
+        margin: 0;
+        color: var(--ink-3);
+        font-size: var(--t-sm);
+    }
+
+    .error-command {
+        margin: 0;
+        padding: var(--s-3);
+        border: var(--error-line) solid var(--line);
+        border-radius: var(--r-2);
+        background: var(--bg-sel);
+        color: var(--ink);
+        font-family: var(--f-mono);
+        font-size: var(--t-sm);
+        line-height: var(--lh);
+        white-space: pre;
+
+        /* Un clic la sélectionne entière, comme les autres commandes à copier. */
+        user-select: all;
+    }
+}

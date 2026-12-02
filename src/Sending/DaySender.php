@@ -3,7 +3,7 @@
 namespace App\Sending;
 
 use App\Database\LockedTransaction;
-use App\Day\DayVersion;
+use App\Day\DayOpener;
 use App\Day\SlotContent;
 use App\Day\StaleDay;
 use App\Day\UserCalendar;
@@ -17,12 +17,9 @@ use App\Jira\JiraLink;
 use App\Jira\JiraWorklog;
 use App\Jira\WorklogWrite;
 use App\Jira\WriteOutcome;
-use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
 use App\Repository\DayRepository;
 use App\Repository\DaySendRepository;
-use App\Repository\RecurrenceRepository;
-use App\Settings\UserSettings;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
 
@@ -54,10 +51,8 @@ final readonly class DaySender
         private UserCalendar $calendar,
         private ClockInterface $clock,
         private RecurrencePoser $poser,
-        private RecurrenceForecast $forecast,
-        private UserSettings $settings,
         private SendClosure $closure,
-        private RecurrenceRepository $recurrences,
+        private DayOpener $opener,
     ) {
     }
 
@@ -137,11 +132,10 @@ final readonly class DaySender
             // Une journée vidée, et Jira vidé avec elle — ou qu'un essai sans rien écrire a laissée
             // vide, pendant qu'on la vidait ailleurs — : son envoi n'a plus rien à en dire. Sans
             // envoi sous aucun compte, elle redevient une journée comme une autre (SendClosure).
-            $day = $this->days->findWithSlots($date);
+            // Lues avant l'appel à Jira, la journée et les fins de ses récurrences ont pu changer
+            // depuis dans un autre onglet.
+            $day = $this->opener->reread($date);
             if (null !== $day) {
-                $this->entityManager->refresh($day);
-                // Lues avant l'appel à Jira, leurs fins ont pu changer depuis dans un autre onglet.
-                $this->recurrences->refreshAll();
                 // L'envoi en cours la fermait : il avait au moins un ticket où écrire.
                 $this->closure->reopen($day, true, true);
             }
@@ -170,17 +164,7 @@ final readonly class DaySender
         }
 
         return $this->transaction->run($this->days, function () use ($date, $version, $jira): array {
-            $day = $this->days->findWithSlots($date);
-            if (null !== $day) {
-                $this->entityManager->refresh($day);
-            }
-            // Les récurrences aussi : ce que la journée prévoit, et les flèches qu'elle montre, se
-            // jugent sur leurs fins du moment.
-            $this->recurrences->refreshAll();
-            $planned = $this->forecast->on($day, $date);
-            if (DayVersion::of($day, $planned) !== $version) {
-                throw new StaleDay();
-            }
+            [$day, $planned] = $this->opener->open($date, $version);
             if ([] !== $planned) {
                 $day = $this->pose($day, $date, $planned);
             }
@@ -225,17 +209,10 @@ final readonly class DaySender
      */
     private function pose(?Day $day, \DateTimeImmutable $date, array $planned): Day
     {
-        if (null === $day) {
-            // Lu sous le verrou, comme à la naissance de toute journée.
-            $day = new Day($date, $this->settings->habitualObjective());
+        $born = null === $day;
+        $day = $this->opener->toChange($day, $date);
+        if ($born) {
             $this->entityManager->persist($day);
-        } else {
-            $this->days->advance($date);
-            $this->entityManager->refresh($day);
-            if ($day->followsHabitual()) {
-                // Vide et sans objectif choisi, elle reprend l'habituel du moment avant de se remplir.
-                $day->objective = $this->settings->habitualObjective();
-            }
         }
         $day->change(array_map(static fn (Recurrence $recurrence): SlotContent => $recurrence->content(), $planned), $planned);
 
@@ -351,7 +328,8 @@ final readonly class DaySender
                     WriteOutcome::Rejected => $outcomes[$ticket] ??= TicketFailure::Rejected,
                     WriteOutcome::NotFound => $outcomes[$ticket] ??= TicketFailure::NotFound,
                     WriteOutcome::Throttled => $outcomes[$ticket] ??= TicketFailure::Throttled,
-                    WriteOutcome::Refused, WriteOutcome::MissingScope => $refusal ??= $result->failure(),
+                    // Le jeton refusé : plus rien ne passera.
+                    default => $refusal ??= $result,
                 };
             }
 

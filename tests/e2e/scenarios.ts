@@ -58,6 +58,13 @@ export interface Scenario {
     /** L'heure qu'il est, le jour même ; null quand on regarde un jour passé. */
     readonly now: string | null;
     readonly recap: 'open' | 'closed';
+    /**
+     * Le seuil sous lequel sa disposition change (viewportsOf) : la ligne des chiffres dès
+     * 1440 px, le récapitulatif ouvert ; la colonne et le récapitulatif sous 1280 px. Les
+     * autres états ne changent que leurs chiffres ou leur grille, qui ne dépendent pas de la
+     * largeur.
+     */
+    readonly reflows?: 1280 | 1440;
     /** Un jour non travaillé — un samedi —, et non un jour de semaine. */
     readonly offDay?: true;
     /** Un jour de semaine mis à 0h00 dans la fenêtre Objectif du jour : un congé déclaré. */
@@ -74,8 +81,8 @@ export interface Scenario {
 }
 
 export const SCENARIOS: readonly Scenario[] = [
-    { name: 'en-cours', entries: BASE, now: '15:20', recap: 'open' },
-    { name: 'recap-ferme', entries: BASE, now: '15:20', recap: 'closed' },
+    { name: 'en-cours', entries: BASE, now: '15:20', recap: 'open', reflows: 1440 },
+    { name: 'recap-ferme', entries: BASE, now: '15:20', recap: 'closed', reflows: 1280 },
     { name: 'vide', entries: [], now: '18:20', recap: 'open' },
     { name: 'remplie', entries: REMPLIE, now: '17:40', recap: 'open' },
     { name: 'atteint', entries: ATTEINT, now: '17:50', recap: 'open' },

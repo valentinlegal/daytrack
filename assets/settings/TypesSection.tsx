@@ -5,17 +5,16 @@ import { Button } from '../components/Button';
 import { GeneralError } from '../components/Field';
 import { ChevronDownIcon } from '../components/icons';
 import { tokenPixels } from '../components/tokenPixels';
-import { Unread } from './DaySection';
 import type { IssueTypeSetting } from './settingsApi';
 import type { EditorSnapshot, SettingsEditor } from './settingsEditor';
-import { SettingsCard, SettingsRow, SettingsSection } from './SettingsSection';
+import { SettingsCard, SettingsRow, SettingsSection, Unread } from './SettingsSection';
 import { isTint, type Tint, TINT_NAMES, TINTS } from './tints';
 
 /** Combien de teintes par ligne dans la grille : les flèches haut et bas sautent d'une ligne. */
 const PER_ROW = 4;
 
 /** « de Story », « d'Epic » : la préposition s'élide devant une voyelle. */
-export function of(name: string): string {
+function of(name: string): string {
     return /^[aeiouàâäéèêëîïôöùûüœæ]/i.test(name) ? `d'${name}` : `de ${name}`;
 }
 
@@ -127,10 +126,11 @@ function TintMenu({ type, onChoose }: { type: IssueTypeSetting; onChoose: (color
 
 /**
  * La grille s'ouvre sur la teinte choisie, comme une liste déroulante, à la souris comme
- * au clavier : Radix poserait le curseur sur la première, ou nulle part.
+ * au clavier : Radix poserait le curseur sur la première, ou nulle part. Seulement quand
+ * le focus vient d'ailleurs : Radix le rend aussi au menu quand la souris quitte une teinte.
  */
 function focusChosen(event: FocusEvent<HTMLDivElement>): void {
-    if (event.target !== event.currentTarget) {
+    if (event.target !== event.currentTarget || event.currentTarget.contains(event.relatedTarget)) {
         return;
     }
     const chosen = event.currentTarget.querySelector<HTMLElement>('[role="menuitemradio"][data-state="checked"]');

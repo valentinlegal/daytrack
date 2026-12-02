@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import { addDays } from '../../../assets/day/calendar';
 import {
-    alternatingWith,
     draftClash,
     draftRhythm,
     draftSkipped,
@@ -28,8 +27,15 @@ import {
     untilMinimum,
     type SeenDay,
 } from '../../../assets/day/recurrenceDraft';
-import { INCOMPLETE_DATE_REFUSAL, NO_DAY_REFUSAL, readDate, takenRefusal } from '../../../assets/day/recurrenceText';
-import { fill } from '../../../assets/grid/changes';
+import { alternatingWith } from '../../../assets/day/recurrencePlan';
+import {
+    INCOMPLETE_DATE_REFUSAL,
+    NO_DAY_REFUSAL,
+    readDate,
+    takenRefusal,
+    untilRefusal,
+} from '../../../assets/day/recurrenceText';
+import { fill, type SlotChange } from '../../../assets/grid/changes';
 import type { DayState } from '../../../assets/grid/day';
 import {
     deleteEntry,
@@ -56,7 +62,8 @@ import {
 } from '../../../assets/grid/recurrence';
 import { NOTHING_SENT } from '../../../assets/grid/send';
 import { bruteClash, bruteEarliest } from '../grid/clashOracle';
-import { gridOf, minutes } from '../grid/support';
+import { FakeDayServer } from '../grid/fakeDayServer';
+import { gridOf, minutes, readCases } from '../grid/support';
 
 /** Mardi 6 octobre 2026, et le samedi 10. */
 const TUESDAY = '2026-10-06';
@@ -260,20 +267,92 @@ describe('readRule', () => {
     });
 });
 
-describe('untilMinimum', () => {
-    const wednesday = '2026-10-07';
+/** Ce que la fenêtre enregistre un jour donné (tests/cases/recurrence-rules.json, « window »). */
+interface WindowCase {
+    readonly today: string;
+    readonly date: string;
+    readonly linked: {
+        readonly weekdays: readonly number[];
+        readonly firstDay: string;
+        readonly until: string | null;
+    } | null;
+    readonly weekdays: readonly number[];
+    readonly everyWeeks: number;
+    readonly until: string;
+    readonly minimum: string;
+    readonly refusal?: string;
+    readonly firstDay?: string;
+}
 
-    it('part du jour du bloc pour une récurrence qu’on crée, ou d’un bloc d’aujourd’hui ou à venir', () => {
-        expect(untilMinimum(on([2]), null, TUESDAY, wednesday, WEEK)).toBe(TUESDAY);
-        expect(untilMinimum(on([1]), DAILY, TUESDAY, TUESDAY, WEEK)).toBe(TUESDAY);
-        expect(untilMinimum(on([1]), DAILY, SATURDAY, TUESDAY, WEEK)).toBe(SATURDAY);
+describe('la fenêtre, comme le serveur la juge', () => {
+    const cases = readCases('recurrence-rules.json', 'window') as WindowCase[];
+    const linkedOf = ({ linked }: WindowCase): Recurrence | null =>
+        linked === null
+            ? null
+            : { ...DAILY, rhythm: weekly(linked.weekdays), firstDay: linked.firstDay, until: linked.until };
+    /** La case telle qu'on l'a réglée : « Chaque semaine », ou « Une semaine sur n », ses jours, sa fin. */
+    const draftOf = ({ weekdays, everyWeeks, until }: WindowCase): RecurrenceDraft =>
+        everyWeeks > 1 ? { ...on(weekdays, until), pace: 'every', everyWeeks } : on(weekdays, until);
+    const refused = cases.filter(({ refusal }) => refusal !== undefined);
+    const accepted = cases.filter(({ firstDay }) => firstDay !== undefined);
+
+    it.each(cases)('$name : le premier jour que « Jusqu’au » accepte', (shared) => {
+        const { today, date, minimum } = shared;
+
+        expect(untilMinimum(draftOf(shared), linkedOf(shared), date, today, WEEK)).toBe(minimum);
     });
 
-    it('d’un jour passé, va jusqu’à aujourd’hui pour une fin seule, et part de demain pour un rythme changé', () => {
-        expect(untilMinimum(on(WEEK, '2026-11-20'), DAILY, TUESDAY, wednesday, WEEK)).toBe(wednesday);
-        expect(untilMinimum(on([5, 1], '2026-11-04'), DAILY, TUESDAY, wednesday, WEEK)).toBe('2026-10-08');
-        // Rien de changé : sa fin d'avant reste la sienne, même passée.
-        expect(untilMinimum(on(WEEK, '2026-11-04'), DAILY, TUESDAY, '2026-11-10', WEEK)).toBe(TUESDAY);
+    it.each(refused)('$name : le refus', ({ today, minimum, refusal }) => {
+        expect(untilRefusal(minimum, today)).toBe(refusal);
+    });
+
+    it.each(accepted)('$name : le premier jour', (shared) => {
+        const { today, date, firstDay } = shared;
+
+        expect(recurrenceFirstDay(draftOf(shared), linkedOf(shared), date, today, WEEK)).toBe(firstDay);
+    });
+
+    /**
+     * Le faux serveur des tests du navigateur juge la même fenêtre : la récurrence du bloc créée
+     * le jour du Daily, puis, aujourd'hui venu, ce que la fenêtre enregistre ce jour-là.
+     */
+    function saveOnFake({ today, date, linked, weekdays, everyWeeks, until }: WindowCase) {
+        const server = new FakeDayServer();
+        const daily: SlotChange = { start: '09:15', end: '09:30', kind: 'work', ticket: 'OPS-12', comment: 'Daily' };
+        let replaces: SeenRecurrence | null = null;
+        if (linked !== null) {
+            server.setToday(linked.firstDay);
+            const rule = { ...weekly(linked.weekdays), until: linked.until };
+            server.saveRecurrence(linked.firstDay, server.read(linked.firstDay).version, [daily], rule, null);
+            const [created] = server.allRecurrences();
+            replaces = { id: created?.id ?? '', weekdays: linked.weekdays, until: linked.until };
+        }
+        server.setToday(today);
+        const rule = { ...weekly(weekdays, everyWeeks), until };
+
+        return { server, result: server.saveRecurrence(date, server.read(date).version, [daily], rule, replaces) };
+    }
+
+    it.each(refused)('$name : le faux serveur refuse aussi', (shared) => {
+        const { result } = saveOnFake(shared);
+
+        expect(result).toEqual({
+            status: 'invalid',
+            violations: [{ field: 'recurrence.until', message: shared.refusal }],
+        });
+    });
+
+    it.each(accepted)('$name : le faux serveur en part aussi', (shared) => {
+        const { server, result } = saveOnFake(shared);
+
+        expect(result.status).toBe('saved');
+        // Ce qui s'enregistre est la seule récurrence qui finit là où la fenêtre l'a dit.
+        expect(
+            server
+                .allRecurrences()
+                .filter(({ until }) => until === shared.until)
+                .map(({ firstDay }) => firstDay),
+        ).toEqual([shared.firstDay]);
     });
 });
 
@@ -1245,26 +1324,6 @@ describe('la case, à chaque rythme', () => {
             seenRhythm: weekly([2, 4]),
             seenUntil: '2026-11-03',
         });
-    });
-});
-
-describe('recurrenceFirstDay', () => {
-    const thursday = '2026-10-08';
-
-    it('part du jour du bloc pour une récurrence qu’on crée, même d’un jour passé', () => {
-        expect(recurrenceFirstDay(on([2]), null, TUESDAY, TUESDAY, WEEK)).toBe(TUESDAY);
-        expect(recurrenceFirstDay(on([2]), null, TUESDAY, thursday, WEEK)).toBe(TUESDAY);
-    });
-
-    it('part du jour du bloc pour un rythme changé, ou de demain d’un jour passé', () => {
-        expect(recurrenceFirstDay(on([2, 4]), DAILY, TUESDAY, TUESDAY, WEEK)).toBe(TUESDAY);
-        expect(recurrenceFirstDay({ ...on(WEEK), pace: 'every' }, DAILY, TUESDAY, TUESDAY, WEEK)).toBe(TUESDAY);
-        expect(recurrenceFirstDay(on([2, 4]), DAILY, TUESDAY, thursday, WEEK)).toBe('2026-10-09');
-    });
-
-    it('garde le sien quand seule sa fin change', () => {
-        expect(recurrenceFirstDay(on(WEEK, '2026-12-31'), DAILY, TUESDAY, TUESDAY, WEEK)).toBe('2026-10-05');
-        expect(recurrenceFirstDay(on(WEEK), DAILY, TUESDAY, thursday, WEEK)).toBe('2026-10-05');
     });
 });
 

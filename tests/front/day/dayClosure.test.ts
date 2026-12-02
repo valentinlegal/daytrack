@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { type ClosureFacts, closureReason, staysOpen } from '../../../assets/day/dayClosure';
+import { type ClosureFacts, closureReason, removedByDayOff, staysOpen } from '../../../assets/day/dayClosure';
 import type { DayState } from '../../../assets/grid/day';
 import { Grid } from '../../../assets/grid/grid';
-import { weekly } from '../../../assets/grid/recurrence';
+import * as Quarter from '../../../assets/grid/quarter';
+import { type Recurrence, weekly } from '../../../assets/grid/recurrence';
 import { NOTHING_SENT } from '../../../assets/grid/send';
-import { gridOf } from '../grid/support';
+import { gridOf, type Range, rangesOf, readCases } from '../grid/support';
 
 /** Lundi 6 octobre 2025, et le samedi 11. */
 const MONDAY = '2025-10-06';
@@ -123,14 +124,45 @@ describe('staysOpen', () => {
         // dernier ne le referme pas sous le curseur.
         expect(staysOpen(dayOf(MONDAY, { grid: withDaily, recurrences, working: false }))).toBe(true);
         expect(staysOpen(dayOf(MONDAY, { grid: withDaily, recurrences, declaredOff: true, objective: 0 }))).toBe(true);
-        // Finie avant ce jour, la récurrence n'y a plus de flèche : le bloc est une saisie.
-        expect(
-            staysOpen(
-                dayOf(MONDAY, {
-                    grid: withDaily,
-                    recurrences: new Map([[daily.id, { ...daily, until: '2025-10-05' }]]),
-                }),
-            ),
-        ).toBe(true);
     });
+});
+
+/** Ce qu'un objectif à 0h00 retire (tests/cases/recurrence-rules.json, « dayOff »). */
+interface DayOffCase {
+    readonly date: string;
+    readonly until: Readonly<Record<string, string>>;
+    readonly slots: readonly Range[];
+    readonly blocks: readonly Range[];
+}
+
+describe('removedByDayOff', () => {
+    /** Une récurrence des cas, avec la fin qu'ils lui donnent. */
+    const posedBy = (id: string, until: string | null): Recurrence => ({
+        id,
+        start: 540,
+        end: 570,
+        rhythm: weekly([1, 2, 3, 4, 5]),
+        firstDay: '2026-10-01',
+        until,
+        content: { kind: 'pause' },
+    });
+
+    it.each(readCases('recurrence-rules.json', 'dayOff') as DayOffCase[])(
+        '$name, comme le serveur',
+        ({ date, until, slots, blocks }) => {
+            const day = dayOf(date, {
+                grid: gridOf(slots),
+                recurrences: new Map(['a', 'b'].map((id) => [id, posedBy(id, until[id] ?? null)])),
+            });
+
+            const removed = day.grid.blocks().filter((block) => removedByDayOff(day, block));
+
+            const left = day.grid.with(
+                new Map(
+                    removed.flatMap(({ start, end }) => Quarter.between(start, end).map((quarter) => [quarter, null])),
+                ),
+            );
+            expect(rangesOf(left)).toEqual(blocks);
+        },
+    );
 });

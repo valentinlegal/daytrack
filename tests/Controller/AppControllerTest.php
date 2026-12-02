@@ -2,6 +2,7 @@
 
 namespace App\Tests\Controller;
 
+use App\Dev\Jira\Catalog;
 use App\Tests\Support\JiraApi;
 use App\Tests\Support\ServerApi;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -45,7 +46,7 @@ final class AppControllerTest extends WebTestCase
 
         self::assertResponseIsSuccessful();
         self::assertSelectorExists('html[lang="fr"]');
-        self::assertSelectorExists('#app[data-date="2026-10-06"][data-timezone="Europe/Paris"][data-future-days="30"]');
+        self::assertSelectorExists('#app[data-date="2026-10-06"][data-timezone="Europe/Paris"]');
         self::assertSelectorExists('#app[data-jira]');
         self::assertSelectorTextSame('title', 'DayTrack');
     }
@@ -69,6 +70,25 @@ final class AppControllerTest extends WebTestCase
         $this->connection()->executeStatement("UPDATE jira_connection SET refusal = 'missing_scope', missing_scopes = '[\"write:jira-work\",\"read:jira-user\"]'");
         $this->browser->request('GET', self::DAY);
         self::assertSelectorExists('#app[data-jira="missing_scope"][data-jira-scopes="write:jira-work read:jira-user"]');
+    }
+
+    public function testLaPageNApprendJamaisLeJeton(): void
+    {
+        $this->browser = self::createClient();
+        self::purgeDatabase();
+        $this->linkJira();
+        $encrypted = $this->encryptedToken();
+        self::assertNotNull($encrypted);
+
+        foreach (['/reglages', self::DAY] as $page) {
+            $this->browser->request('GET', $page);
+
+            self::assertResponseIsSuccessful();
+            $response = (string) $this->browser->getResponse();
+            self::assertStringNotContainsString(Catalog::API_TOKEN, $response);
+            self::assertStringNotContainsString(base64_encode(Catalog::ACCOUNT_EMAIL.':'.Catalog::API_TOKEN), $response);
+            self::assertEncryptedTokenNotIn($response, $encrypted);
+        }
     }
 
     public function testLesReglagesOntLeurAdresse(): void
@@ -118,10 +138,10 @@ final class AppControllerTest extends WebTestCase
         self::assertResponseRedirects('/2026-10-06');
     }
 
-    public function testUnJourPasseOuJusquATrenteJoursDevantSOuvre(): void
+    public function testUnJourPasseOuJusquAuDernierJourDuMoisSuivantSOuvre(): void
     {
         $client = self::createClient();
-        foreach (['/2019-01-01', '/2026-10-05', '/2026-10-07', '/2026-11-05', '/2028-02-29'] as $uri) {
+        foreach (['/2019-01-01', '/2026-10-05', '/2026-10-07', '/2026-11-30', '/2028-02-29'] as $uri) {
             if ('/2028-02-29' === $uri) {
                 self::mockTime('2028-02-01 09:00:00 Europe/Paris');
             }
@@ -135,7 +155,7 @@ final class AppControllerTest extends WebTestCase
     public function testUnJourImpossibleOuTropLoinMeneAAujourdhui(): void
     {
         $client = self::createClient();
-        foreach (['/2026-02-30', '/2026-13-01', '/2026-00-10', '/2027-02-29', '/2026-11-06', '/9999-12-31', '/2026-10-6', '/2026-1-5', '/2026-10-06x', '/20261006'] as $uri) {
+        foreach (['/2026-02-30', '/2026-13-01', '/2026-00-10', '/2027-02-29', '/2026-12-01', '/9999-12-31', '/2026-10-6', '/2026-1-5', '/2026-10-06x', '/20261006'] as $uri) {
             $client->request('GET', $uri);
 
             self::assertResponseRedirects('/2026-10-06', 302, $uri);

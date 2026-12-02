@@ -2,6 +2,7 @@
 
 namespace App\Api\Input;
 
+use App\Entity\JiraConnection;
 use App\Jira\JiraAddress;
 use App\Jira\JiraTokenGiven;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -15,7 +16,6 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 #[JiraTokenGiven]
 final readonly class JiraConnectionInput
 {
-    private const int TEXT_MAX = 255;
     private const int TOKEN_MAX = 1024;
 
     public ?string $site;
@@ -40,7 +40,7 @@ final readonly class JiraConnectionInput
     {
         if (null === $this->site) {
             $context->buildViolation('Indiquez l\'adresse de Jira.')->atPath('site')->addViolation();
-        } elseif (mb_strlen($this->site) > self::TEXT_MAX || null === JiraAddress::parse($this->site)) {
+        } elseif (mb_strlen($this->site) > JiraConnection::TEXT_MAX || null === JiraAddress::parse($this->site)) {
             $context->buildViolation('Une adresse de Jira s\'écrit comme https://exemple.atlassian.net.')->atPath('site')->addViolation();
         }
 
@@ -48,7 +48,7 @@ final readonly class JiraConnectionInput
             $context->buildViolation('Indiquez votre adresse e-mail.')->atPath('email')->addViolation();
         } else {
             $context->getValidator()->inContext($context)->atPath('email')->validate($this->email, [
-                new Assert\Length(max: self::TEXT_MAX, maxMessage: EntryText::fitsIn('Une adresse e-mail', self::TEXT_MAX)),
+                new Assert\Length(max: JiraConnection::TEXT_MAX, maxMessage: EntryText::fitsIn('Une adresse e-mail', JiraConnection::TEXT_MAX)),
                 new Assert\Email(message: 'Une adresse e-mail s\'écrit comme camille.martin@exemple.fr.'),
             ]);
         }

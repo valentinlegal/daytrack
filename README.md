@@ -103,7 +103,7 @@ Avec Docker :
 
 ```bash
 curl -O https://raw.githubusercontent.com/valentinlegal/daytrack/main/docker-compose.yml
-docker compose up -d
+docker compose up -d --wait
 ```
 
 DayTrack répond sur <https://localhost>, à votre machine seulement, et vous propose de relier Jira. Votre jeton reste chez vous, chiffré, et ne part que vers Jira.
@@ -138,7 +138,7 @@ DayTrack vous prévient quand une nouvelle version existe.
 
 ```bash
 docker compose pull
-docker compose up -d
+docker compose up -d --wait
 ```
 
 <details>
@@ -176,7 +176,7 @@ Pour restaurer, dans le dossier de votre `docker-compose.yml`, en remplaçant la
 ```bash
 docker compose down
 docker compose run --rm -T --no-deps --entrypoint sh daytrack -c 'rm -rf /app/db/* /data/* && tar xzf - -C /' < daytrack-AAAA-MM-JJ.tar.gz
-docker compose up -d
+docker compose up -d --wait
 ```
 
 Cette restauration remplace tout ce que contient DayTrack par ce que contient le fichier.
@@ -215,7 +215,7 @@ cd daytrack
 bin/setup
 ```
 
-La version de développement répond sur <https://localhost:8443>, pour tourner à côté de votre installation, et un Jira simulé sur <https://localhost:8444/_simulation> : rien ne part vers un vrai Jira. Pour le relier, indiquez l'adresse `https://jira`, le compte `dev@daytrack.test` et le jeton `jeton-de-developpement`.
+La version de développement répond sur <https://localhost:8443>, pour tourner à côté de votre installation, et un Jira simulé sur <https://localhost:8444/_simulation> : rien ne part vers un vrai Jira. Pour le relier, indiquez l'adresse `https://jira`, le compte `dev@daytrack.test` et le jeton `jeton-de-developpement`. Lancé dans un worktree git, `bin/setup` lui donne sa propre copie, sur d'autres ports qu'il affiche : jusqu'à trois tournent à côté de la principale, et `bin/setup --stop` en arrête une.
 
 Relancez `bin/setup` après chaque `git pull`.
 

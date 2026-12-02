@@ -1,7 +1,7 @@
 import { FAVORITES_COLUMN } from './FavoritesColumn';
 
 /** Ce qu'il faut savoir d'un appui du pointeur : où il tombe, et où dans cet élément. */
-export interface PointerDown {
+interface PointerDown {
     readonly target: EventTarget | null;
     readonly offsetX: number;
     readonly offsetY: number;

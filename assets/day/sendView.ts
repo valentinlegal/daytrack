@@ -171,7 +171,7 @@ export function fateOf(
  * à leur façon : arrivé, erreur, « ? » de ce que DayTrack n'a pas pu relire, ou
  * avertissement d'un ticket que Jira ne trouve plus.
  */
-export type FateMark = 'ok' | 'error' | 'unverified' | 'warning';
+type FateMark = 'ok' | 'error' | 'unverified' | 'warning';
 
 export function fateMark(fate: TicketFate): FateMark {
     switch (fate) {
@@ -589,7 +589,7 @@ export function sendSubtitle(date: string, status: SendStatus, kind: SendWindowK
 }
 
 /** Ce qui suit un envoi, une fois la réponse arrivée sur la journée qu'on voit encore. */
-export interface AfterSend {
+interface AfterSend {
     /**
      * La fenêtre qui s'ouvre d'elle-même : le résultat d'un envoi qui n'a pas tout envoyé,
      * ou le détail d'un envoi complet qui a un ticket retiré à signaler.

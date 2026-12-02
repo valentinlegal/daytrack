@@ -13,9 +13,6 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  */
 final readonly class UserCalendar
 {
-    /** Au-delà, un jour ne s'ouvre pas : l'adresse ramène à aujourd'hui. */
-    public const int FUTURE_DAYS = 30;
-
     private \DateTimeZone $timezone;
 
     public function __construct(
@@ -70,12 +67,14 @@ final readonly class UserCalendar
 
     /**
      * Le jour d'une adresse, « AAAA-MM-JJ », s'il existe au calendrier et s'ouvre :
-     * n'importe quel jour passé, et jusqu'à 30 jours devant. Rend null sinon.
+     * n'importe quel jour passé, et jusqu'au dernier jour du mois suivant, que le
+     * calendrier montre ainsi en entier (assets/day/calendar.ts, la même règle). Rend
+     * null sinon : au-delà, l'adresse ramène à aujourd'hui.
      */
     public function open(string $value): ?\DateTimeImmutable
     {
         $date = self::date($value);
-        $limit = $this->today()->modify(\sprintf('+%d days', self::FUTURE_DAYS));
+        $limit = $this->today()->modify('last day of next month');
 
         // Des chaînes ISO se comparent dans l'ordre du calendrier, quel que soit le
         // fuseau que porte chaque objet.

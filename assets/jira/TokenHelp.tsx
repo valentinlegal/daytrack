@@ -1,15 +1,16 @@
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import { Button } from '../components/Button';
+import { CopyStatus, useCopy } from '../components/CopyCommands';
 import { ExternalLink } from '../components/ExternalLink';
 import { CheckIcon, CopyIcon, DisclosureIcon } from '../components/icons';
 import { Tooltip } from '../components/Tooltip';
 
-/** Les périmètres que l'aide fait cocher, dans l'ordre d'Atlassian. */
+/** Les périmètres que l'aide fait cocher, dans l'ordre d'Atlassian : ceux que le serveur demande (tests/cases/jira-scopes.json). */
 export const SCOPES = ['read:jira-work', 'write:jira-work', 'read:jira-user'] as const;
 
-/** Combien de temps « Copié » reste affiché à côté du périmètre copié. */
-const COPIED_DURATION = 2000;
+/** Ce que dit un refus du navigateur, comme sous les commandes à copier. */
+const REFUSED = 'Copie impossible\u{a0}: tapez ce périmètre à la main.';
 
 const API_TOKENS_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens';
 const ATLASSIAN_HELP =
@@ -97,61 +98,45 @@ function Step({ number, children }: { number: number; children: ReactNode }) {
 
 /**
  * Un bouton par périmètre : un clic copie son nom, l'icône devient une coche et
- * « Copié » s'affiche à droite, deux secondes.
+ * « Copié » s'affiche à droite, deux secondes après la dernière copie. Un refus du
+ * navigateur se dit dessous.
  */
 function ScopeButtons() {
-    const [copied, setCopied] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (copied === null) {
-            return;
-        }
-        const timer = window.setTimeout(() => {
-            setCopied(null);
-        }, COPIED_DURATION);
-
-        return () => {
-            window.clearTimeout(timer);
-        };
-    }, [copied]);
+    const { copy, run } = useCopy();
+    const copied = copy?.state === 'copied' ? copy.text : null;
 
     return (
-        <div className="flex flex-wrap gap-2">
-            {SCOPES.map((scope) => {
-                const button = (
-                    <Button
-                        size="sm"
-                        aria-label={`Copier ${scope}`}
-                        onClick={() => {
-                            void navigator.clipboard.writeText(scope).then(
-                                () => {
-                                    setCopied(scope);
-                                },
-                                () => undefined,
-                            );
-                        }}
-                    >
-                        <span className="font-mono text-sm">{scope}</span>
-                        {copied === scope ? (
-                            <CheckIcon />
-                        ) : (
-                            <span className="flex text-ink-3">
-                                <CopyIcon />
-                            </span>
-                        )}
-                    </Button>
-                );
+        <>
+            <div className="flex flex-wrap gap-2">
+                {SCOPES.map((scope) => {
+                    const button = (
+                        <Button
+                            size="sm"
+                            aria-label={`Copier ${scope}`}
+                            onClick={() => {
+                                run(scope);
+                            }}
+                        >
+                            <span className="font-mono text-sm">{scope}</span>
+                            {copied === scope ? (
+                                <CheckIcon />
+                            ) : (
+                                <span className="flex text-ink-3">
+                                    <CopyIcon />
+                                </span>
+                            )}
+                        </Button>
+                    );
 
-                return (
-                    <Tooltip key={scope} label="Copié" side="right" open={copied === scope}>
-                        {button}
-                    </Tooltip>
-                );
-            })}
-            {/* L'infobulle se voit, ce message s'entend. */}
-            <span role="status" className="sr-only">
-                {copied === null ? '' : `${copied} copié`}
-            </span>
-        </div>
+                    return (
+                        <Tooltip key={scope} label="Copié" side="right" open={copied === scope}>
+                            {button}
+                        </Tooltip>
+                    );
+                })}
+            </div>
+            {/* L'infobulle se voit, la confirmation s'entend. */}
+            <CopyStatus copy={copy} wording={{ copied: `${copy?.text ?? ''} copié`, refused: REFUSED }} />
+        </>
     );
 }

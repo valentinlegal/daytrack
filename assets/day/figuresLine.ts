@@ -19,7 +19,7 @@ import type { Tense } from './calendar';
  * Un jour mis à 0h00 garde son objectif, qui le défait, mais pas de barre : « Jour non
  * travaillé » de même tant que rien n'y est travaillé, puis « Solde +1h30 ».
  */
-export type FiguresTail =
+type FiguresTail =
     | { readonly kind: 'remaining'; readonly remaining: number; readonly projectedEnd: number | null }
     | { readonly kind: 'reached' }
     | { readonly kind: 'balance'; readonly balance: number }
@@ -53,13 +53,12 @@ export function figuresLine(
         objective,
         progress: objective === 0 ? 1 : Math.min(1, figures.worked / objective),
         reached: figures.remaining === 0,
-        tail: !working
-            ? { kind: 'balance', balance: figures.balance }
-            : declaredOff
-              ? figures.worked === 0
-                  ? { kind: 'off' }
-                  : { kind: 'balance', balance: figures.balance }
-              : tail(figures, tense),
+        tail:
+            !working || declaredOff
+                ? figures.worked === 0
+                    ? { kind: 'off' }
+                    : { kind: 'balance', balance: figures.balance }
+                : tail(figures, tense),
     };
 }
 

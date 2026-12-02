@@ -2,8 +2,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { addDays, isoWeekday } from '../../../assets/day/calendar';
-import { fill } from '../../../assets/grid/changes';
-import { type Cell, Grid, linkedTo, PAUSE, sameContent, unlinked, work } from '../../../assets/grid/grid';
+import type { QuarterChanges } from '../../../assets/grid/changes';
+import { Grid, sameContent, unlinked, work } from '../../../assets/grid/grid';
 import * as Quarter from '../../../assets/grid/quarter';
 import {
     dayIn,
@@ -29,7 +29,17 @@ import {
     weekly,
 } from '../../../assets/grid/recurrence';
 import { bruteClash } from './clashOracle';
-import { gridOf, linkedCellArbitrary, linkedGridArbitrary, minutes, quarterArbitrary, readCases } from './support';
+import {
+    contentOf,
+    gridOf,
+    linkedCellArbitrary,
+    linkedGridArbitrary,
+    minutes,
+    quarterArbitrary,
+    type Range,
+    rangesOf,
+    readCases,
+} from './support';
 
 interface SharedCase {
     readonly name: string;
@@ -60,7 +70,40 @@ interface ConflictCase {
     readonly clash: string | null;
 }
 
+/** Les rythmes mensuels qu'un jour permet (tests/cases/recurrence-rules.json). */
+interface PermittedCase {
+    readonly date: string;
+    readonly workingDays: readonly number[];
+    readonly kept: Rhythm | null;
+    readonly rhythms: readonly Rhythm[];
+}
+
+interface MonthDayCase {
+    readonly rhythm: Rhythm;
+    readonly month: string;
+    readonly day: string | null;
+}
+
+/** Une plage d'un geste ; début et fin seuls l'effacent. */
+type Change = Range | readonly [string, string];
+
+interface DetachCase {
+    readonly slots: readonly Range[];
+    readonly changes: readonly Change[];
+    readonly blocks: readonly Range[];
+}
+
 const WEEK = [1, 2, 3, 4, 5];
+
+function changesOf(ranges: readonly Change[]): QuarterChanges {
+    return new Map(
+        ranges.flatMap((range) =>
+            Quarter.between(minutes(range[0]), minutes(range[1])).map(
+                (quarter) => [quarter, range.length === 2 ? null : contentOf(range)] as const,
+            ),
+        ),
+    );
+}
 
 function schedule(rhythm: Rhythm, firstDay: string, until: string | null = null): Schedule {
     return { rhythm, firstDay, until };
@@ -275,160 +318,127 @@ const timedArbitrary: fc.Arbitrary<TimedSchedule> = fc
 const CLASH_RUNS = Number(process.env.FC_RUNS ?? 2000);
 
 describe('firstClash, comparé jour après jour à la force brute', () => {
-    it(
-        'trouve la même première date, dans les deux sens, aujourd’hui compris ou non',
-        () => {
-            let found = 0;
-            fc.assert(
-                fc.property(timedArbitrary, timedArbitrary, fc.option(dayArbitrary, { nil: null }), (a, b, after) => {
-                    const expected = bruteClash(a, b, after);
+    it('trouve la même première date, dans les deux sens, aujourd’hui compris ou non', () => {
+        let found = 0;
+        fc.assert(
+            fc.property(timedArbitrary, timedArbitrary, fc.option(dayArbitrary, { nil: null }), (a, b, after) => {
+                const expected = bruteClash(a, b, after);
+                found += expected === null ? 0 : 1;
+
+                expect(firstClash(a, b, after)).toBe(expected);
+                expect(firstClash(b, a, after)).toBe(expected);
+            }),
+            { numRuns: CLASH_RUNS },
+        );
+        // Des paires qui se croisent vraiment, pas seulement des créneaux libres.
+        expect(found).toBeGreaterThan(CLASH_RUNS / 20);
+    });
+
+    it('trouve la même première date entre deux récurrences d’une même plage, nées près l’une de l’autre', () => {
+        let found = 0;
+        // Des paires qui se croisent souvent : même plage, premiers jours à moins de huit semaines.
+        fc.assert(
+            fc.property(
+                timedArbitrary,
+                rhythmArbitrary,
+                fc.integer({ min: -56, max: 56 }),
+                fc.option(fc.integer({ min: 0, max: 400 }), { nil: null }),
+                (a, rhythm, shift, length) => {
+                    const firstDay = addDays(a.firstDay, shift);
+                    const b: TimedSchedule = {
+                        ...a,
+                        rhythm,
+                        firstDay,
+                        until: length === null ? null : addDays(firstDay, length),
+                    };
+                    const expected = bruteClash(a, b);
                     found += expected === null ? 0 : 1;
 
-                    expect(firstClash(a, b, after)).toBe(expected);
-                    expect(firstClash(b, a, after)).toBe(expected);
-                }),
-                { numRuns: CLASH_RUNS },
-            );
-            // Des paires qui se croisent vraiment, pas seulement des créneaux libres.
-            expect(found).toBeGreaterThan(CLASH_RUNS / 20);
-        },
-        Math.max(30_000, CLASH_RUNS * 30),
-    );
-
-    it(
-        'trouve la même première date entre deux récurrences d’une même plage, nées près l’une de l’autre',
-        () => {
-            let found = 0;
-            // Des paires qui se croisent souvent : même plage, premiers jours à moins de huit semaines.
-            fc.assert(
-                fc.property(
-                    timedArbitrary,
-                    rhythmArbitrary,
-                    fc.integer({ min: -56, max: 56 }),
-                    fc.option(fc.integer({ min: 0, max: 400 }), { nil: null }),
-                    (a, rhythm, shift, length) => {
-                        const firstDay = addDays(a.firstDay, shift);
-                        const b: TimedSchedule = {
-                            ...a,
-                            rhythm,
-                            firstDay,
-                            until: length === null ? null : addDays(firstDay, length),
-                        };
-                        const expected = bruteClash(a, b);
-                        found += expected === null ? 0 : 1;
-
-                        expect(firstClash(a, b)).toBe(expected);
-                        expect(firstClash(b, a)).toBe(expected);
-                    },
-                ),
-                { numRuns: CLASH_RUNS },
-            );
-            expect(found).toBeGreaterThan(CLASH_RUNS / 4);
-        },
-        Math.max(30_000, CLASH_RUNS * 30),
-    );
+                    expect(firstClash(a, b)).toBe(expected);
+                    expect(firstClash(b, a)).toBe(expected);
+                },
+            ),
+            { numRuns: CLASH_RUNS },
+        );
+        expect(found).toBeGreaterThan(CLASH_RUNS / 4);
+    });
 });
 
 describe('firstClash, des fois sautées', () => {
-    it(
-        'trouve la même première date que la force brute quand leurs premières fois communes sont sautées, la même phase plus loin comprise',
-        () => {
-            let skipping = 0;
-            fc.assert(
-                fc.property(
-                    timedArbitrary,
-                    rhythmArbitrary,
-                    fc.integer({ min: -56, max: 56 }),
-                    fc.array(fc.boolean(), { maxLength: 4 }),
-                    (a, rhythm, shift, sides) => {
-                        const b: TimedSchedule = { ...a, rhythm, firstDay: addDays(a.firstDay, shift), until: null };
-                        // Leurs premières fois communes sautées une à une, chacune d'un côté tiré.
-                        const skipped: { a: string[]; b: string[] } = { a: [], b: [] };
-                        for (const onA of sides) {
-                            const next = bruteClash({ ...a, skipped: skipped.a }, { ...b, skipped: skipped.b });
-                            if (next === null) {
-                                break;
-                            }
-                            skipped[onA ? 'a' : 'b'].push(next);
+    it('trouve la même première date que la force brute quand leurs premières fois communes sont sautées, la même phase plus loin comprise', () => {
+        let skipping = 0;
+        fc.assert(
+            fc.property(
+                timedArbitrary,
+                rhythmArbitrary,
+                fc.integer({ min: -56, max: 56 }),
+                fc.array(fc.boolean(), { maxLength: 4 }),
+                (a, rhythm, shift, sides) => {
+                    const b: TimedSchedule = { ...a, rhythm, firstDay: addDays(a.firstDay, shift), until: null };
+                    // Leurs premières fois communes sautées une à une, chacune d'un côté tiré.
+                    const skipped: { a: string[]; b: string[] } = { a: [], b: [] };
+                    for (const onA of sides) {
+                        const next = bruteClash({ ...a, skipped: skipped.a }, { ...b, skipped: skipped.b });
+                        if (next === null) {
+                            break;
                         }
-                        skipping += skipped.a.length + skipped.b.length > 0 ? 1 : 0;
-                        const left = { ...a, skipped: skipped.a };
-                        const right = { ...b, skipped: skipped.b };
-                        const expected = bruteClash(left, right);
+                        skipped[onA ? 'a' : 'b'].push(next);
+                    }
+                    skipping += skipped.a.length + skipped.b.length > 0 ? 1 : 0;
+                    const left = { ...a, skipped: skipped.a };
+                    const right = { ...b, skipped: skipped.b };
+                    const expected = bruteClash(left, right);
 
-                        expect(firstClash(left, right)).toBe(expected);
-                        expect(firstClash(right, left)).toBe(expected);
-                    },
-                ),
-                { numRuns: CLASH_RUNS / 4 },
-            );
-            expect(skipping).toBeGreaterThan(CLASH_RUNS / 40);
-        },
-        Math.max(30_000, CLASH_RUNS * 60),
-    );
+                    expect(firstClash(left, right)).toBe(expected);
+                    expect(firstClash(right, left)).toBe(expected);
+                },
+            ),
+            { numRuns: CLASH_RUNS / 4 },
+        );
+        expect(skipping).toBeGreaterThan(CLASH_RUNS / 40);
+    });
 });
 
 describe('firstClash, des jours envoyés', () => {
-    it(
-        'trouve la même première date que la force brute quand leurs premières fois communes tombent sur des jours envoyés',
-        () => {
-            let closing = 0;
-            fc.assert(
-                fc.property(
-                    timedArbitrary,
-                    rhythmArbitrary,
-                    fc.integer({ min: -56, max: 56 }),
-                    fc.integer({ min: 0, max: 3 }),
-                    (a, rhythm, shift, count) => {
-                        const b: TimedSchedule = { ...a, rhythm, firstDay: addDays(a.firstDay, shift), until: null };
-                        // Leurs premières fois communes envoyées une à une : elles ne comptent pour aucune.
-                        const closed: string[] = [];
-                        for (let sent = 0; sent < count; sent += 1) {
-                            const next = bruteClash(a, b, null, closed);
-                            if (next === null) {
-                                break;
-                            }
-                            closed.push(next);
+    it('trouve la même première date que la force brute quand leurs premières fois communes tombent sur des jours envoyés', () => {
+        let closing = 0;
+        fc.assert(
+            fc.property(
+                timedArbitrary,
+                rhythmArbitrary,
+                fc.integer({ min: -56, max: 56 }),
+                fc.integer({ min: 0, max: 3 }),
+                (a, rhythm, shift, count) => {
+                    const b: TimedSchedule = { ...a, rhythm, firstDay: addDays(a.firstDay, shift), until: null };
+                    // Leurs premières fois communes envoyées une à une : elles ne comptent pour aucune.
+                    const closed: string[] = [];
+                    for (let sent = 0; sent < count; sent += 1) {
+                        const next = bruteClash(a, b, null, closed);
+                        if (next === null) {
+                            break;
                         }
-                        closing += closed.length > 0 ? 1 : 0;
-                        const expected = bruteClash(a, b, null, closed);
+                        closed.push(next);
+                    }
+                    closing += closed.length > 0 ? 1 : 0;
+                    const expected = bruteClash(a, b, null, closed);
 
-                        expect(firstClash(a, b, null, closed)).toBe(expected);
-                        expect(firstClash(b, a, null, closed)).toBe(expected);
-                    },
-                ),
-                { numRuns: CLASH_RUNS / 4 },
-            );
-            expect(closing).toBeGreaterThan(CLASH_RUNS / 40);
-        },
-        Math.max(30_000, CLASH_RUNS * 60),
-    );
+                    expect(firstClash(a, b, null, closed)).toBe(expected);
+                    expect(firstClash(b, a, null, closed)).toBe(expected);
+                },
+            ),
+            { numRuns: CLASH_RUNS / 4 },
+        );
+        expect(closing).toBeGreaterThan(CLASH_RUNS / 40);
+    });
 });
 
 describe('dayIn', () => {
-    it('trouve le n-ième jour de la semaine du mois, et le dernier', () => {
-        expect(dayIn(monthlyWeekday(5, 3), '2026-10')).toBe('2026-10-16');
-        expect(dayIn(monthlyWeekday(1, 1), '2026-06')).toBe('2026-06-01');
-        expect(dayIn(monthlyWeekday(5, 4), '2026-10')).toBe('2026-10-23');
-        expect(dayIn(monthlyWeekday(5, LAST_WEEK), '2026-10')).toBe('2026-10-30');
-        expect(dayIn(monthlyWeekday(5, LAST_WEEK), '2027-01')).toBe('2027-01-29');
-        // Un mois qui finit ce jour-là : le dernier est le 31.
-        expect(dayIn(monthlyWeekday(4, LAST_WEEK), '2026-12')).toBe('2026-12-31');
-        expect(dayIn(monthlyWeekday(7, LAST_WEEK), '2026-02')).toBe('2026-02-22');
-    });
-
-    it('trouve une date du mois, et rien un mois qui ne l’a pas', () => {
-        expect(dayIn(monthlyDate(16), '2026-11')).toBe('2026-11-16');
-        expect(dayIn(monthlyDate(31), '2027-01')).toBe('2027-01-31');
-        expect(dayIn(monthlyDate(31), '2026-04')).toBeNull();
-        expect(dayIn(monthlyDate(29), '2028-02')).toBe('2028-02-29');
-        expect(dayIn(monthlyDate(29), '2027-02')).toBeNull();
-        expect(dayIn(monthlyDate(1), '2027-01')).toBe('2027-01-01');
-    });
-
-    it('ne trouve rien à un rythme à la semaine', () => {
-        expect(dayIn(weekly([2]), '2026-10')).toBeNull();
-    });
+    it.each(readCases('recurrence-rules.json', 'monthDays') as MonthDayCase[])(
+        '$name, comme le serveur',
+        ({ rhythm, month, day }) => {
+            expect(dayIn(rhythm, month)).toBe(day);
+        },
+    );
 
     it('rend un jour où le rythme tombe, chaque mois de 2023 à 2031', () => {
         for (let month = '2023-01'; month <= '2031-12'; month = addDays(`${month}-28`, 7).slice(0, 7)) {
@@ -444,32 +454,12 @@ describe('dayIn', () => {
 });
 
 describe('monthlyChoices', () => {
-    it('propose le rang du jour, du 1er au 4e, puis sa date', () => {
-        expect(monthlyChoices('2026-10-02', WEEK)).toEqual([monthlyWeekday(5, 1), monthlyDate(2)]);
-        expect(monthlyChoices('2026-10-16', WEEK)).toEqual([monthlyWeekday(5, 3), monthlyDate(16)]);
-        expect(monthlyChoices('2026-10-23', WEEK)).toEqual([monthlyWeekday(5, 4), monthlyDate(23)]);
-    });
-
-    it('propose aussi « le dernier » quand il l’est : un 4e qui l’est, en trois choix', () => {
-        expect(monthlyChoices('2026-11-27', WEEK)).toEqual([
-            monthlyWeekday(5, 4),
-            monthlyDate(27),
-            monthlyWeekday(5, LAST_WEEK),
-        ]);
-    });
-
-    it('ne propose jamais un 5e jour de la semaine : sa date, et le dernier', () => {
-        expect(monthlyChoices('2026-10-29', WEEK)).toEqual([monthlyDate(29), monthlyWeekday(4, LAST_WEEK)]);
-        expect(monthlyChoices('2026-10-30', WEEK)).toEqual([monthlyDate(30), monthlyWeekday(5, LAST_WEEK)]);
-        expect(monthlyChoices('2026-12-31', WEEK)).toEqual([monthlyDate(31), monthlyWeekday(4, LAST_WEEK)]);
-    });
-
-    it('ne propose que la date un jour non travaillé : un rang y tomberait toujours un jour non travaillé', () => {
-        expect(monthlyChoices('2026-10-10', WEEK)).toEqual([monthlyDate(10)]);
-        expect(monthlyChoices('2026-10-31', WEEK)).toEqual([monthlyDate(31)]);
-        // Travaillé selon les réglages, le samedi a son rang.
-        expect(monthlyChoices('2026-10-10', [...WEEK, 6])).toEqual([monthlyWeekday(6, 2), monthlyDate(10)]);
-    });
+    it.each(readCases('recurrence-rules.json', 'permitted') as PermittedCase[])(
+        '$name, comme le serveur les permet',
+        ({ date, workingDays, kept, rhythms }) => {
+            expect(monthlyChoices(date, workingDays, kept)).toEqual(rhythms);
+        },
+    );
 
     it('ne propose que des rythmes qui tombent le jour même', () => {
         for (let day = '2026-01-01'; day <= '2028-12-31'; day = addDays(day, 1)) {
@@ -727,76 +717,14 @@ describe('nextTimes', () => {
 });
 
 describe('detach', () => {
-    const nine = minutes('09:00');
-    const ten = minutes('10:00');
-    /** Le Daily de la récurrence « a », de 09:00 à 09:30 ; le déjeuner de « b », de 12:30 à 13:30. */
-    const day = gridOf([
-        ['09:00', '09:30', 'work', 'OPS-12', 'Daily', 'a'],
-        ['09:30', '10:00', 'work', 'OPS-12', 'Daily'],
-        ['10:00', '10:15', 'work', 'OPS-12', 'Daily', 'a'],
-        ['12:30', '13:30', 'pause', null, null, 'b'],
-    ]);
-    const daily = work('OPS-12', 'Daily');
+    it.each(readCases('recurrence-rules.json', 'detach') as DetachCase[])(
+        '$name, comme le serveur',
+        ({ slots, changes, blocks }) => {
+            const grid = gridOf(slots);
 
-    it('laisse le geste tel quel quand il ne prend rien à une récurrence', () => {
-        const changes = fill([minutes('11:00'), minutes('09:30')], PAUSE);
-
-        expect(detach(day, changes)).toBe(changes);
-    });
-
-    it('détache la fois entière, ses morceaux compris, quand un geste lui prend un quart d’heure', () => {
-        const changes = fill([minutes('09:15')], null);
-
-        expect(detach(day, changes)).toEqual(
-            new Map<number, Cell>([
-                [minutes('09:15'), null],
-                [nine, daily],
-                [ten, daily],
-            ]),
-        );
-    });
-
-    it('détache aussi quand le geste pose le même contenu à la main, et laisse l’autre récurrence', () => {
-        const changes = fill([minutes('12:30')], PAUSE);
-
-        expect(detach(day, changes)).toEqual(
-            new Map<number, Cell>([
-                [minutes('12:30'), PAUSE],
-                [minutes('12:45'), PAUSE],
-                [minutes('13:00'), PAUSE],
-                [minutes('13:15'), PAUSE],
-            ]),
-        );
-    });
-
-    it('ne détache rien quand annuler rend un quart d’heure à sa récurrence', () => {
-        const changes = fill([nine, minutes('09:15')], work('OPS-12', 'Daily', 'a'));
-
-        expect(detach(day, changes)).toBe(changes);
-    });
-
-    it('détache la récurrence qu’un quart d’heure quitte pour une autre', () => {
-        const changes = fill([minutes('12:30')], linkedTo(PAUSE, 'c'));
-
-        expect(detach(day, changes).get(minutes('13:15'))).toEqual(PAUSE);
-    });
-
-    it('détache deux récurrences touchées par le même geste, sans réécrire ce que le geste nomme', () => {
-        const changes = new Map<number, Cell>([
-            [ten, work('SHOP-482')],
-            [minutes('13:00'), null],
-            [nine, null],
-        ]);
-        const all = detach(day, changes);
-
-        expect(all.get(nine)).toBeNull();
-        expect(all.get(ten)).toEqual(work('SHOP-482'));
-        expect(all.get(minutes('09:15'))).toEqual(daily);
-        expect(all.get(minutes('12:30'))).toEqual(PAUSE);
-        expect(all.has(minutes('09:30'))).toBe(false);
-        expect(occurrenceIn(day.with(all), 'a')).toEqual([]);
-        expect(occurrenceIn(day.with(all), 'b')).toEqual([]);
-    });
+            expect(rangesOf(grid.with(detach(grid, changesOf(changes))))).toEqual(blocks);
+        },
+    );
 
     it('ne laisse jamais une fois à moitié liée : ce qu’elle garde, le geste le lui a rendu', () => {
         fc.assert(

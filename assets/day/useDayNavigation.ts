@@ -1,12 +1,13 @@
-import { type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type Address, currentAddress, dayAddress, followArrow, refuseArrow, showAddress } from '../address';
 import type { DaySession, SessionSnapshot } from '../grid/daySession';
 import type { DaySessions } from '../grid/daySessions';
 import { useReturns } from '../useReturns';
+import { useStore } from '../useStore';
 
 /** Ce que l'ouverture d'un jour a donné : sa session, ou l'échec de sa lecture. */
-export type Opened = { readonly date: string } & (
+type Opened = { readonly date: string } & (
     | {
           readonly session: DaySession;
           /** L'heure en haut de la vue quand la journée s'est ouverte : le message d'une journée vide s'y place. */
@@ -15,7 +16,7 @@ export type Opened = { readonly date: string } & (
     | { readonly failed: true }
 );
 
-export interface DayNavigation {
+interface DayNavigation {
     /** Le jour affiché, celui de l'adresse. */
     readonly date: string;
     /** Le jour affiché au moment où on l'appelle : relu une fois les fenêtres enregistrées. */
@@ -51,6 +52,7 @@ export function useDayNavigation({
     sessions,
     visibleTop,
     flush,
+    leave,
     held,
     arrowsRef,
     toSettings,
@@ -64,13 +66,15 @@ export function useDayNavigation({
     visibleTop: () => number;
     /** Enregistre les fenêtres ouvertes ; la promesse dit si elles se sont fermées. */
     flush: () => Promise<boolean>;
+    /** Enregistre les fenêtres ouvertes, puis ce qui part encore, avant les réglages (useLeaveDay). */
+    leave: () => Promise<boolean>;
     /** Un envoi sur Jira en cours retient la journée : les flèches du navigateur ne la quittent pas. */
     held: () => boolean;
     /** Ce que la journée fait des flèches du navigateur, que l'application écoute (useBrowserArrows). */
     arrowsRef?: RefObject<((address: Address) => void) | null> | undefined;
     /**
-     * Une flèche du navigateur mène aux réglages, et les fenêtres se sont enregistrées :
-     * l'application les ouvre, sur le jour qu'on quitte. Sans elle, la page se recharge.
+     * Une flèche du navigateur mène aux réglages, et tout s'est enregistré : l'application
+     * les ouvre, sur le jour qu'on quitte. Sans elle, la page se recharge.
      */
     toSettings?: ((back: string) => void) | undefined;
 }): DayNavigation {
@@ -130,9 +134,9 @@ export function useDayNavigation({
                 return;
             }
             // Comme les flèches de la barre et le bouton Réglages : les fenêtres ouvertes
-            // s'enregistrent d'abord. Refusée, une fenêtre reste ouverte, et l'adresse revient
-            // au jour qu'elle montre encore.
-            void flush().then((closed) => {
+            // s'enregistrent d'abord, et, avant les réglages, ce qui part encore. Refusé, le
+            // jour reste, qui dit pourquoi, et l'adresse revient à lui.
+            void (address.screen === 'day' ? flush() : leave()).then((closed) => {
                 // Revenu entre-temps ailleurs par les flèches : c'est la dernière qui compte.
                 const here = currentAddress();
                 const still =
@@ -157,12 +161,12 @@ export function useDayNavigation({
         return () => {
             arrowsRef.current = null;
         };
-    }, [arrowsRef, flush, held, toSettings]);
+    }, [arrowsRef, flush, leave, held, toSettings]);
 
     // Ce qui vient d'un autre jour que celui affiché ne s'affiche pas.
     const shown = opened?.date === date ? opened : null;
     const session = shown !== null && 'session' in shown ? shown.session : null;
-    const snapshot = useSnapshot(session);
+    const snapshot = useStore(session, null);
 
     // Au retour sur la page, la journée affichée se relit : un autre onglet a pu l'écrire, ou
     // l'envoyer. La relecture prend son tour dans la file de la session, derrière les gestes
@@ -198,13 +202,4 @@ export function useDayNavigation({
     };
 
     return { date, currentDate, shown, session, snapshot, go };
-}
-
-function useSnapshot(session: DaySession | null): SessionSnapshot | null {
-    const subscribe = useCallback(
-        (listener: () => void) => session?.subscribe(listener) ?? (() => undefined),
-        [session],
-    );
-
-    return useSyncExternalStore(subscribe, () => session?.current() ?? null);
 }

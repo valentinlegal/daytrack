@@ -1,7 +1,8 @@
 import type { DayState } from '../grid/day';
-import { LAST_WEEK, reaches, type Recurrence, type Rhythm } from '../grid/recurrence';
+import { LAST_WEEK, type Recurrence, type Rhythm } from '../grid/recurrence';
 import * as Quarter from '../grid/quarter';
-import { addDays, dayLabel, isoWeekday } from './calendar';
+import { addDays, dayLabel, isoWeekday, weekdayWord } from './calendar';
+import { removedByDayOff } from './dayClosure';
 
 /**
  * Ce que l'écran dit d'une récurrence : son rythme en toutes lettres — la phrase de la
@@ -9,9 +10,7 @@ import { addDays, dayLabel, isoWeekday } from './calendar';
  * dans « Jusqu'au ». Rien sur le bloc : on lit le rythme dans la fenêtre.
  */
 
-const DAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 const SHORT_DAYS = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
-const LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 const SHORT_MONTHS = [
     'janv.',
     'févr.',
@@ -27,21 +26,6 @@ const SHORT_MONTHS = [
     'déc.',
 ];
 const TIMES = ['', '', 'deux', 'trois', 'quatre'];
-
-/** « lundi », d'un jour ISO. */
-export function weekdayWord(weekday: number): string {
-    return DAYS[weekday - 1] ?? '';
-}
-
-/** La lettre d'un jour sur son bouton, « L ». */
-export function weekdayLetter(weekday: number): string {
-    return LETTERS[weekday - 1] ?? '';
-}
-
-/** « Lundi », le nom d'un bouton de jour pour le lecteur d'écran. */
-export function weekdayTitle(weekday: number): string {
-    return capitalized(weekdayWord(weekday));
-}
 
 /**
  * Le rythme, en minuscules : « chaque mardi », « chaque semaine, du lundi au vendredi »,
@@ -295,9 +279,9 @@ const PAUSE_NAME = 'la pause';
 /**
  * Ce que la fenêtre Objectif du jour annonce quand on met le jour à 0h00 : les blocs que
  * ses récurrences y ont posés, ou y prévoient un jour à venir — ceux qui portent leur
- * flèche —, seront retirés, et ses autres saisies restent (src/Day/DayWriter.php,
- * holdOccurrences). Chaque bloc se nomme par son commentaire, sinon par son ticket ; une
- * pause, qui n'a pas de commentaire, « la pause ». Null quand aucune récurrence n'y a rien.
+ * flèche —, seront retirés, et ses autres saisies restent (removedByDayOff). Chaque bloc
+ * se nomme par son commentaire, sinon par son ticket ; une pause, qui n'a pas de
+ * commentaire, « la pause ». Null quand aucune récurrence n'y a rien.
  *
  * « Daily, Déjeuner et Poker planning, posés par vos récurrences, seront retirés. Vos
  * autres tickets restent. »
@@ -306,9 +290,7 @@ export function withdrawalNote(day: DayState): string | null {
     const names: string[] = [];
     let others = false;
     for (const block of day.grid.blocks()) {
-        const id = block.content.recurrence;
-        const recurrence = id === null ? undefined : day.recurrences.get(id);
-        if (recurrence === undefined || !reaches(recurrence, day.date)) {
+        if (!removedByDayOff(day, block)) {
             others = true;
             continue;
         }

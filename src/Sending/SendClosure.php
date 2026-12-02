@@ -5,6 +5,7 @@ namespace App\Sending;
 use App\Day\SlotContent;
 use App\Entity\Day;
 use App\Entity\Recurrence;
+use App\Recurrence\RecurrenceClash;
 use App\Recurrence\RecurrenceForecast;
 use App\Repository\DayRepository;
 use App\Repository\DaySendRepository;
@@ -91,31 +92,39 @@ final readonly class SendClosure
     }
 
     /**
-     * Sur un jour rouvert, une récurrence qui voudrait le créneau d'une autre y cède sa fois :
-     * celle dont le bloc y était écrit — posé par l'envoi, ou né ce jour-là — garde le sien, sinon
-     * la plus ancienne, celle que la prévision place la première (RecurrenceForecast). Le veut
-     * celle qui y tombe et dont la fois n'y est pas effacée ; retenue par un 0h00, elle le veut
-     * encore, l'objectif rendu la ramènerait. Effacée par le geste même qui rouvre le jour, aussi :
-     * annuler la ramène, sans qu'une autre l'y attende. Effacée avant, elle ne le veut plus.
+     * Sur un jour rouvert, une récurrence qui voudrait le créneau d'une autre y cède sa fois, sur
+     * la définition du conflit (RecurrenceClash::meet) : celle dont le bloc y était écrit — posé
+     * par l'envoi, ou né ce jour-là — garde le sien, sinon la plus ancienne, celle que la prévision
+     * place la première (Recurrence::olderFirst). Le veut celle qui y tombe et dont la fois n'y est
+     * pas effacée ; retenue par un 0h00, elle le veut encore, l'objectif rendu la ramènerait.
+     * Effacée par le geste même qui rouvre le jour, aussi : annuler la ramène, sans qu'une autre
+     * l'y attende. Effacée avant, elle ne le veut plus. Lues ici plutôt que par
+     * RecurrenceClash::after : le geste vient d'en sauter ou d'en rendre, pas encore écrites.
      *
      * @param list<string> $written celles dont un bloc y était écrit avant la réouverture
      * @param list<string> $before  celles dont un bloc y était écrit avant le geste qui le rouvre
      */
     private function yieldDisputed(Day $day, array $written, array $before): void
     {
-        $wanting = array_values(array_filter(
-            $this->recurrences->fallingOn($day->date),
-            fn (Recurrence $recurrence): bool => \in_array($recurrence->id->toRfc4122(), $before, true) || !$this->recurrences->isDetached($recurrence, $day->date),
-        ));
+        $date = $day->date;
+        $falling = $this->recurrences->fallingOn($date);
+        $skipped = [];
+        foreach ($falling as $recurrence) {
+            $id = $recurrence->id->toRfc4122();
+            if (!\in_array($id, $before, true) && $this->recurrences->isDetached($recurrence, $date)) {
+                $skipped[$id] = [$date->format('Y-m-d')];
+            }
+        }
+        $clash = new RecurrenceClash(skipped: $skipped);
         $written = array_values(array_unique([...$written, ...$before]));
         $wrote = static fn (Recurrence $recurrence): bool => \in_array($recurrence->id->toRfc4122(), $written, true);
-        // Les blocs écrits d'abord, puis dans l'ordre de la prévision.
-        usort($wanting, static fn (Recurrence $a, Recurrence $b): int => [!$wrote($a), $a->id->toRfc4122()] <=> [!$wrote($b), $b->id->toRfc4122()]);
+        // Les blocs écrits d'abord, puis la plus ancienne.
+        usort($falling, static fn (Recurrence $a, Recurrence $b): int => $wrote($a) === $wrote($b) ? Recurrence::olderFirst($a, $b) : ($wrote($a) ? -1 : 1));
         $kept = [];
-        foreach ($wanting as $recurrence) {
-            foreach ($kept as $other) {
-                if ($recurrence->start < $other->end && $other->start < $recurrence->end && !$wrote($recurrence)) {
-                    $this->recurrences->detachAgain($recurrence, $day->date);
+        foreach ($falling as $recurrence) {
+            foreach ($wrote($recurrence) ? [] : $kept as $other) {
+                if ($clash->meet($recurrence, $other, $date)) {
+                    $this->recurrences->detachAgain($recurrence, $date);
                     continue 2;
                 }
             }

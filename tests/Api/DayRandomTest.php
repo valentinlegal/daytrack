@@ -1953,13 +1953,14 @@ final class DayRandomTest extends WebTestCase
             $recurrences[$key] = new Recurrence($content, self::number($row['start']), self::number($row['end']), $rhythm, $first, null === $row['until'] ? null : UserCalendar::date($row['until']), $first);
             $skipped[$recurrences[$key]->id->toRfc4122()] = $dates;
         }
+        $clash = new RecurrenceClash($today, $skipped, $closed);
         foreach ($recurrences as $one => $a) {
             foreach ($recurrences as $other => $b) {
                 $pair = $one.' '.$other.' '.$this->today;
                 if ($one >= $other || isset($this->freePairs[$pair])) {
                     continue;
                 }
-                self::assertNull(RecurrenceClash::first($a, $b, $today, $skipped, $closed), 'Deux récurrences de la base se croisent : '.$pair);
+                self::assertNull($clash->first($a, $b), 'Deux récurrences de la base se croisent : '.$pair);
                 $this->freePairs[$pair] = true;
             }
         }

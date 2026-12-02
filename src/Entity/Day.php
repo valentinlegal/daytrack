@@ -138,12 +138,6 @@ class Day
         return $this->slots->isEmpty();
     }
 
-    /** Ce quart d'heure est saisi, et posé par cette récurrence. */
-    public function isLinked(int $start, Recurrence $recurrence): bool
-    {
-        return $this->slots->exists(static fn (int $key, Slot $slot): bool => $slot->start === $start && $slot->recurrence === $recurrence);
-    }
-
     /**
      * La récurrence de chaque quart d'heure qu'une récurrence a posé, par son début.
      *
@@ -162,13 +156,37 @@ class Day
     }
 
     /**
+     * Mise à 0h00, la journée perd les blocs que ses récurrences y ont posés, sans toucher à ses
+     * autres saisies : rend les récurrences qui y en avaient. Celle qui finit avant ce jour n'y a
+     * plus de fois, et son bloc reste. La fenêtre de l'objectif l'annonce avec la même règle
+     * (assets/day/dayClosure.ts, removedByDayOff), sur les cas de tests/cases/recurrence-rules.json.
+     *
+     * @return list<Recurrence>
+     */
+    public function withdrawOccurrences(): array
+    {
+        $removed = [];
+        $withdrawn = [];
+        foreach ($this->linkedQuarters() as $start => $recurrence) {
+            if ($recurrence->reaches($this->date)) {
+                $removed[$start] = null;
+                $withdrawn[spl_object_id($recurrence)] = $recurrence;
+            }
+        }
+        $this->change($removed);
+
+        return array_values($withdrawn);
+    }
+
+    /**
      * Chaque quart d'heure nommé prend son nouveau contenu, ou se vide sur null, posé par
      * la récurrence que $links lui donne, ou à la main.
      *
      * Une fois d'une récurrence ne se détache qu'en entier : un geste qui touche un de ses
      * quarts d'heure sans le lui laisser — l'effacer, coller par-dessus, le remplacer, le
      * convertir en pause — détache aussi les autres, qui gardent leur contenu sans flèche.
-     * Le navigateur le prévoit avec la même règle (assets/grid/recurrence.ts, detach).
+     * Le navigateur le prévoit avec la même règle (assets/grid/recurrence.ts, detach), sur les
+     * cas de tests/cases/recurrence-rules.json.
      *
      * Un quart d'heure déjà occupé garde sa ligne, qui change de contenu : effacer
      * puis recréer la même ligne dans une écriture ferait passer l'ajout avant la

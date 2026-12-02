@@ -2,6 +2,8 @@
 
 namespace App\Recurrence;
 
+use App\Api\ApiError;
+use App\Api\Refusal;
 use App\Day\SlotKind;
 use App\Entity\Recurrence;
 
@@ -10,14 +12,14 @@ use App\Entity\Recurrence;
  * une fin avant le jour du bloc. L'écran l'empêche déjà ; un onglet resté ouvert sur
  * d'anciens réglages, ou un appelant qui ne passe pas par l'écran, non.
  */
-final class RecurrenceRefused extends \RuntimeException
+final class RecurrenceRefused extends Refusal
 {
     private const array DAYS = [1 => 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
     private const array MONTHS = [1 => 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
-    private function __construct(public readonly string $field, string $message)
+    private function __construct(string $field, string $message)
     {
-        parent::__construct($message);
+        parent::__construct(ApiError::Invalid, $field, $message);
     }
 
     public static function notWorking(int $weekday): self

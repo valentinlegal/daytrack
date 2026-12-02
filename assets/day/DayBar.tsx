@@ -158,15 +158,15 @@ function FiguresSummary({
                 aria-label="Chiffres du jour"
                 className="flex h-5 items-center gap-3 text-md leading-(--lh) whitespace-nowrap text-ink-3"
             >
-                {figures.worked === 0 || tail.kind !== 'balance' ? (
-                    <span className="text-ink-2">Jour non travaillé</span>
-                ) : (
+                {tail.kind === 'balance' ? (
                     <>
                         <Value>{duration(figures.worked)}</Value>
                         <span>
                             Solde <Value>{signedDuration(tail.balance)}</Value>
                         </span>
                     </>
+                ) : (
+                    <span className="text-ink-2">Jour non travaillé</span>
                 )}
             </div>
         );

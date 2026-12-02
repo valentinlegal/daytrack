@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import type { BrowserContext, Locator, Page, Route } from '@playwright/test';
 
 /** La teinte de départ des types du Jira simulé (src/Settings/Tint.php). */
 const STARTING_TINTS: Readonly<Record<string, string>> = { Story: 'vert', Bug: 'rouge', Tâche: 'bleu', Epic: 'violet' };
@@ -227,6 +227,11 @@ export const SAMPLE_ACCOUNT = {
     email: 'camille.martin@exemple.fr',
     name: 'Camille Martin',
 } as const;
+
+/** La ligne des réglages qui dit à quel compte Jira est relié. */
+export function connectedLine(page: Page): Locator {
+    return page.getByRole('status').filter({ hasText: 'Connecté à Jira en tant que' });
+}
 
 /** La connexion d'exemple, servie à cet onglet : ce que lisent les réglages. */
 export async function serveSampleConnection(page: Page, setup: JiraSetup): Promise<void> {

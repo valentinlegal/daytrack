@@ -28,6 +28,11 @@ export function pointedQuarter(lane: HTMLElement | null, clientY: number): numbe
     return column === null ? null : quarterAt(column, clientY);
 }
 
+/** L'horizontale d'un pointeur, depuis le bord gauche de la colonne des blocs. */
+export function laneX(lane: HTMLElement | null, clientX: number): number | null {
+    return lane === null ? null : clientX - lane.getBoundingClientRect().left;
+}
+
 /** Le passage du défilement de la zone qui défile aux heures de la grille. */
 export function measureScale(scroller: HTMLElement): GridScale {
     const content = scroller.firstElementChild;

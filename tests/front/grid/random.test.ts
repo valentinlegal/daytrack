@@ -16,7 +16,6 @@ import {
     moveSelection,
     type Selection,
     selectQuarter,
-    selectQuarters,
     toggleQuarter,
 } from '../../../assets/grid/selection';
 import { FakeDayServer, HABITUAL_OBJECTIVE, type Request, type Transport } from './fakeDayServer';
@@ -308,17 +307,17 @@ describe('des suites de gestes tirées au hasard', () => {
                             break;
                         }
                         case 'paste': {
-                            const { outcome, pasted } = await session.paste(selection);
+                            const outcome = await session.paste(selection);
                             const expected = modelClipboard === null ? null : modelPaste(modelClipboard, selection);
                             if (expected === null || expected === 'overflow') {
                                 expect(outcome.kind).toBe(expected ?? 'nothing');
-                                expect(pasted).toEqual([]);
+                                expect(session.settledSelection(selection)).toBe(selection);
                                 break;
                             }
                             count(outcome);
-                            expect(pasted).toEqual([...expected.keys()].sort((a, b) => a - b));
+                            selection = session.settledSelection(selection);
+                            expect(selection.quarters).toEqual([...expected.keys()].sort((a, b) => a - b));
                             modelApply(model(), expected);
-                            selection = selectQuarters(pasted);
                             break;
                         }
                         case 'fill':

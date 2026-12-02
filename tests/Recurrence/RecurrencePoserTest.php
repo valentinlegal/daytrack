@@ -31,6 +31,8 @@ final class RecurrencePoserTest extends WebTestCase
     {
         [$daily] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
         [$lunch] = $this->repeat(1, self::pause('12:30', '13:30'));
+        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 420]);
+        self::assertSame(200, $status);
 
         // DayTrack reste fermé du mercredi au lundi matin.
         self::mockTime('2026-10-12 08:30:00 Europe/Paris');
@@ -42,6 +44,7 @@ final class RecurrencePoserTest extends WebTestCase
         foreach (['2026-10-07', '2026-10-08', '2026-10-09', '2026-10-12'] as $date) {
             self::assertSame([555 => $daily, 750 => $lunch, 765 => $lunch, 780 => $lunch, 795 => $lunch], $this->links($date), $date);
             self::assertSame(1, $this->day($date)['version'], $date.' : née de ses récurrences.');
+            self::assertSame(['objective' => 420, 'chosen' => false], $this->objectiveRow($date), $date.' : avec l\'objectif habituel du moment.');
         }
         self::assertSame(['2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-12'], $this->dates(), 'Le samedi et le dimanche ne reçoivent rien.');
         self::assertSame('2026-10-12', $this->recurrenceRow($daily)['posedThrough']);

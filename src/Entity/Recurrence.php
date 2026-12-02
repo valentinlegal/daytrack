@@ -91,7 +91,7 @@ class Recurrence
 
     public function __construct(SlotContent $content, int $start, int $end, Rhythm $rhythm, \DateTimeImmutable $firstDay, ?\DateTimeImmutable $until, \DateTimeImmutable $posedThrough)
     {
-        if (!Quarter::isBoundary($start) || !Quarter::isBoundary($end) || $start < Quarter::FIRST || $end > Quarter::DAY_END || $start >= $end) {
+        if (!Quarter::isBoundary($start) || !Quarter::isBoundary($end) || $start >= $end) {
             throw new \InvalidArgumentException('Une récurrence couvre une plage de quarts d\'heure de la grille.');
         }
         $this->id = Uuid::v7();
@@ -145,6 +145,21 @@ class Recurrence
     public function reaches(\DateTimeImmutable $date): bool
     {
         return null === $this->until || $this->until->format('Y-m-d') >= $date->format('Y-m-d');
+    }
+
+    /** Leurs heures se croisent : elles voudraient au moins un même quart d'heure. */
+    public function overlaps(self $other): bool
+    {
+        return $this->start < $other->end && $other->start < $this->end;
+    }
+
+    /**
+     * La plus ancienne d'abord, pour usort : elle l'emporte sur un quart d'heure disputé. Son
+     * identifiant naît avec elle, dans l'ordre de leur création (UUID v7).
+     */
+    public static function olderFirst(self $a, self $b): int
+    {
+        return $a->id->compare($b->id);
     }
 
     /**

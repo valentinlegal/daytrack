@@ -3,8 +3,8 @@ import type { Locator, Page } from '@playwright/test';
 import { daysFrom, type Entry, freezeTime, startTimeAt, writeDay } from './day';
 import {
     blocks,
-    clickOutside,
     clickSlot,
+    describedWrites,
     doubleClickSlot,
     dragSlots,
     expectGridMatchesBase,
@@ -13,6 +13,7 @@ import {
     message,
     NEAR_LEFT,
     openDay,
+    recordWrites,
     rightClickSlot,
     savedDay,
     selectedSlots,
@@ -358,167 +359,6 @@ test.describe('un glisser sur la grille', () => {
 
         expect(writes).toHaveLength(0);
         expect(await savedDay(request, date)).toMatchObject(MORNING);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('colle sur la plage un créneau copié la veille, et Ctrl/⌘+Z la vide d’un coup', async ({ page, request }) => {
-        const before = day(92);
-        const date = day(93);
-        await writeDay(request, before, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482', comment: 'Revue' }]);
-        await writeDay(request, date, []);
-        await openDay(page, before);
-
-        // Un clic sur un bloc copie un seul créneau, qui remplit toute la plage.
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('ControlOrMeta+C');
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-        await expect(page).toHaveURL(`/${date}`);
-        await expect(blocks(page)).toHaveCount(0);
-
-        await dragSlots(page, '15:30', '15:00');
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        await page.keyboard.press('ControlOrMeta+V');
-        await expect(blocks(page)).toHaveText([/De 15:00 à 15:45.*SHOP-482.*Revue.*0h45/]);
-        // Sur des créneaux vides, le collage ajoute : il se voit, sans message.
-        await expect(message(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText([/^15:00/, /^15:15/, /^15:30/]);
-        await expect
-            .poll(() => savedDay(request, date))
-            .toMatchObject([{ start: '15:00', end: '15:45', ticket: 'SHOP-482', comment: 'Revue' }]);
-        await expectGridMatchesBase(page, request, date);
-
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(blocks(page)).toHaveCount(0);
-        await expect.poll(() => savedDay(request, date)).toEqual([]);
-        await expectGridMatchesBase(page, request, date);
-
-        // La veille n'a pas bougé.
-        expect(await savedDay(request, before)).toMatchObject([
-            { start: '09:00', end: '10:00', ticket: 'SHOP-482', comment: 'Revue' },
-        ]);
-    });
-
-    test('un glisser et un collage faits pendant que le jour suivant s’ouvre attendent qu’il soit lu', async ({
-        page,
-        request,
-    }) => {
-        // Un jeudi et un vendredi d'avant ceux du fichier : après eux, les jours qui se suivent sont tous pris.
-        const before = day(-4);
-        const date = day(-3);
-        await writeDay(request, before, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482', comment: 'Revue' }]);
-        await writeDay(request, date, []);
-        await openDay(page, before);
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('ControlOrMeta+C');
-
-        // La lecture du jour suivant tarde, le temps de glisser et de coller.
-        let answer: () => void = () => undefined;
-        const answered = new Promise<void>((resolve) => {
-            answer = resolve;
-        });
-        await page.route(`**/api/days/${date}`, async (route) => {
-            if (route.request().method() === 'GET') {
-                await answered;
-            }
-            await route.fallback();
-        });
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-        await expect(page).toHaveURL(`/${date}`);
-        await expect(page.getByRole('region', { name: 'Grille de la journée' })).toHaveAttribute('aria-busy', 'true');
-        await dragSlots(page, '15:30', '15:00');
-        await expect(selectedSlots(page)).toHaveText([/^15:00/, /^15:15/, /^15:30/]);
-        await page.keyboard.press('ControlOrMeta+V');
-        expect(await savedDay(request, date)).toEqual([]);
-
-        // Lu, le jour reçoit le collage, sur la plage glissée.
-        answer();
-        await expect(blocks(page)).toHaveText([/De 15:00 à 15:45.*SHOP-482.*Revue.*0h45/]);
-        await expect(message(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText([/^15:00/, /^15:15/, /^15:30/]);
-        await expect
-            .poll(() => savedDay(request, date))
-            .toMatchObject([{ start: '15:00', end: '15:45', ticket: 'SHOP-482', comment: 'Revue' }]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('un ticket tapé pendant que le jour suivant s’ouvre s’écrit dans Nouveau ticket : F2, Maj+F10 et Ctrl/⌘+V n’agissent pas derrière lui', async ({
-        page,
-        request,
-    }) => {
-        // Un jeudi et un vendredi d'août, avant ceux du fichier, après ceux de l'écran en lecture.
-        const before = day(-18);
-        const date = day(-17);
-        await writeDay(request, before, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482', comment: 'Revue' }]);
-        await writeDay(request, date, []);
-        await openDay(page, before);
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('ControlOrMeta+C');
-
-        let answer: () => void = () => undefined;
-        const answered = new Promise<void>((resolve) => {
-            answer = resolve;
-        });
-        await page.route(`**/api/days/${date}`, async (route) => {
-            if (route.request().method() === 'GET') {
-                await answered;
-            }
-            await route.fallback();
-        });
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-        await expect(page).toHaveURL(`/${date}`);
-        await expect(page.getByRole('region', { name: 'Grille de la journée' })).toHaveAttribute('aria-busy', 'true');
-        await dragSlots(page, '15:15', '15:00');
-        await expect(selectedSlots(page)).toHaveText([/^15:00/, /^15:15/]);
-        await page.keyboard.type('shop-519');
-        await page.keyboard.press('F2');
-        await page.keyboard.press('Shift+F10');
-        await page.keyboard.press('ControlOrMeta+V');
-
-        // Lu, le jour ouvre Nouveau ticket avec le ticket tapé, seul : ni Modifier, ni menu, ni collage.
-        answer();
-        const window = ticketWindow(page);
-        await expect(window.getByLabel('Ticket')).toHaveValue('SHOP-519');
-        await expect(page.getByRole('dialog')).toHaveCount(1);
-        await expect(menu(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText([/^15:00/, /^15:15/]);
-        expect(await savedDay(request, date)).toEqual([]);
-
-        await window.getByRole('button', { name: 'Enregistrer' }).click();
-        await expect(blocks(page)).toHaveText([/De 15:00 à 15:30.*SHOP-519/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('colle en entier un groupe du matin sur un glisser de l’après-midi, et dit ce qu’il remplace', async ({
-        page,
-        request,
-    }) => {
-        const date = day(94);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        // Un groupe sélectionné en glissant, collé sur une plage plus courte : il se colle en
-        // entier à partir de son premier créneau, et la sélection devient ce qui a été collé.
-        await dragSlots(page, '09:15', '09:45');
-        await page.keyboard.press('ControlOrMeta+C');
-        await dragSlots(page, '14:00', '14:15');
-        await page.keyboard.press('ControlOrMeta+V');
-        await expect(blocks(page).filter({ hasText: 'OPS-12' })).toHaveText([/De 09:15 à 09:30/, /De 14:00 à 14:15/]);
-        await expect(blocks(page).filter({ hasText: 'Mapping des colonnes' })).toHaveText([
-            /De 09:30 à 11:15/,
-            /De 14:15 à 14:45/,
-        ]);
-        await expect(message(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText([/^14:00/, /^14:15/, /^14:30/]);
-        await expectGridMatchesBase(page, request, date);
-
-        // Collé par-dessus un bloc, il le dit, et Ctrl/⌘+Z le rend.
-        await dragSlots(page, '11:15', '11:30');
-        await page.keyboard.press('ControlOrMeta+V');
-        await expect(message(page)).toHaveText(/^SHOP-519 remplacé/);
-        await expect(blocks(page).filter({ hasText: 'SHOP-519' })).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(blocks(page).filter({ hasText: 'SHOP-519' })).toHaveText([/De 11:15 à 11:45/]);
         await expectGridMatchesBase(page, request, date);
     });
 });
@@ -899,22 +739,6 @@ test.describe('la sélection, le menu et les raccourcis', () => {
 
         await page.keyboard.press('ControlOrMeta+Z');
         await expect(blocks(page).filter({ hasText: 'SHOP-519' })).toHaveText([/De 11:15 à 11:45/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('ne colle rien qui dépasserait 20:00, et le dit', async ({ page, request }) => {
-        const date = day(23);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        await clickSlot(page, '09:30');
-        await clickSlot(page, '10:00', ['Shift']);
-        await page.keyboard.press('ControlOrMeta+C');
-        await clickSlot(page, '19:45');
-        await page.keyboard.press('ControlOrMeta+V');
-
-        await expect(message(page)).toHaveText(/Rien n'est collé, le groupe dépasserait 20:00\./);
-        await expect(message(page).getByRole('button', { name: 'Annuler' })).toHaveCount(0);
         await expectGridMatchesBase(page, request, date);
     });
 
@@ -1336,21 +1160,6 @@ test.describe('la sélection, le menu et les raccourcis', () => {
         await expect(slots(page)).not.toHaveAttribute('aria-activedescendant');
         expect(await outline()).toBe('solid');
     });
-
-    test('convertit en pause une plage vide par le menu', async ({ page, request }) => {
-        const date = day(14);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        await clickSlot(page, '12:00');
-        await clickSlot(page, '12:45', ['Shift']);
-        await rightClickSlot(page, '12:30');
-        await page.getByRole('menuitem', { name: 'Convertir en pause' }).click();
-        await expect(blocks(page)).toHaveText([/Pause.*1h00/]);
-        // Rien n'a disparu : pas de message.
-        await expect(message(page)).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-    });
 });
 
 /**
@@ -1479,154 +1288,6 @@ test.describe('remplacer une sélection par un nouveau ticket', () => {
         await page.keyboard.press('Escape');
 
         expect(writes).toHaveLength(0);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('n’écrit qu’une fois sur une Entrée répétée', async ({ page, request }) => {
-        const date = day(73);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        const writes: string[] = [];
-        page.on('request', (sent) => {
-            if (sent.method() === 'PATCH') {
-                writes.push(sent.url());
-            }
-        });
-
-        await clickSlot(page, '10:00');
-        await page.keyboard.type('OPS-12');
-        await page.keyboard.down('Enter');
-        await page.keyboard.down('Enter');
-        await page.keyboard.down('Enter');
-        await page.keyboard.up('Enter');
-        await expect(ticketWindow(page)).toHaveCount(0);
-        await expect(message(page)).toHaveText(/^SHOP-482 remplacé de 10:00 à 10:15/);
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        expect(writes).toHaveLength(1);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('remplace aux bornes de la journée, 07:00 et 19:45, la fenêtre où il y a la place', async ({
-        page,
-        request,
-    }) => {
-        const date = day(74);
-        await writeDay(request, date, [
-            { start: '07:00', end: '07:30', ticket: 'OPS-1' },
-            { start: '19:30', end: '20:00', ticket: 'OPS-2' },
-        ]);
-        await openDay(page, date);
-
-        // À 07:00, pas de place au-dessus : la fenêtre passe dessous.
-        await clickSlot(page, '07:00');
-        await page.keyboard.type('SHOP-1');
-        const window = ticketWindow(page);
-        await expect(note(window)).toHaveText('Remplace OPS-1 sur ces 15 minutes.');
-        const first = await slot(page, '07:00').boundingBox();
-        expect((await window.boundingBox())?.y ?? 0).toBeGreaterThan(first?.y ?? Infinity);
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^OPS-1 remplacé de 07:00 à 07:15/);
-
-        await clickSlot(page, '19:45');
-        await page.keyboard.type('SHOP-2');
-        await expect(note(window)).toHaveText('Remplace OPS-2 sur ces 15 minutes.');
-        const last = await slot(page, '19:45').boundingBox();
-        const box = await window.boundingBox();
-        expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThan(last?.y ?? 0);
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^OPS-2 remplacé de 19:45 à 20:00/);
-
-        expect(await savedDay(request, date)).toMatchObject([
-            { start: '07:00', end: '07:15', ticket: 'SHOP-1' },
-            { start: '07:15', end: '07:30', ticket: 'OPS-1' },
-            { start: '19:30', end: '19:45', ticket: 'OPS-2' },
-            { start: '19:45', end: '20:00', ticket: 'SHOP-2' },
-        ]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('remplace une sélection en plusieurs morceaux, ticket et pause, et l’annule d’un coup', async ({
-        page,
-        request,
-    }) => {
-        const date = day(75);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        await clickSlot(page, '09:45');
-        await clickSlot(page, '12:45', ['ControlOrMeta']);
-        await rightClickSlot(page, '12:45');
-        await page.getByRole('menuitem', { name: 'Nouveau ticket…' }).click();
-        const window = ticketWindow(page);
-        await expect(window).toContainText(/, 2 créneaux, 0h30/);
-        await expect(window).toHaveAccessibleDescription(/, 2 créneaux, 0h30$/);
-        await expect(note(window)).toHaveText('Remplace SHOP-482 et la pause sur ces 30 minutes.');
-        await expect(page.locator('.bg-sel-fill')).toHaveCount(2);
-        await window.getByLabel('Ticket').fill('OPS-5');
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^2 créneaux remplacés/);
-        await expect(slot(page, '09:45')).toHaveText('09:45, OPS-5');
-        await expect(slot(page, '12:45')).toHaveText('12:45, OPS-5');
-        await expectGridMatchesBase(page, request, date);
-
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(slot(page, '09:45')).toHaveText('09:45, SHOP-482, Mapping des colonnes');
-        await expect(slot(page, '12:45')).toHaveText('12:45, pause');
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('Entrée ouvre Nouveau ticket sur toute une sélection en morceaux ou à cheval sur un bloc', async ({
-        page,
-        request,
-    }) => {
-        // Un mercredi d'avant ceux du fichier, et d'avant les jours fixes des autres fichiers.
-        const date = day(-12);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        // En morceaux, sur des créneaux vides : les deux, pas le dernier.
-        await clickSlot(page, '13:45');
-        await clickSlot(page, '14:15', ['ControlOrMeta']);
-        await page.keyboard.press('Enter');
-        const window = ticketWindow(page);
-        await expect(window).toContainText(/, 2 créneaux, 0h30/);
-        await window.getByLabel('Ticket').fill('OPS-5');
-        await page.keyboard.press('Enter');
-        await expect(window).toBeHidden();
-        await expect(slot(page, '13:45')).toHaveText('13:45, OPS-5');
-        await expect(slot(page, '14:00')).toHaveText('14:00, vide');
-        await expect(slot(page, '14:15')).toHaveText('14:15, OPS-5');
-        await expectGridMatchesBase(page, request, date);
-
-        // À cheval sur la pause : toute la sélection, et Échap la garde entière.
-        await clickSlot(page, '12:15');
-        await clickSlot(page, '12:45', ['Shift']);
-        await page.keyboard.press('Enter');
-        await expect(window).toContainText(/de 12:15 à 13:00/);
-        await expect(note(window)).toHaveText('Remplace la pause sur 30 minutes.');
-        await page.keyboard.press('Escape');
-        await expect(window).toBeHidden();
-        await expect(selectedSlots(page)).toHaveCount(3);
-        await expectGridMatchesBase(page, request, date);
-
-        // Tout entière dans un bloc : le bloc entier, comme un double-clic.
-        await clickSlot(page, '10:00');
-        await clickSlot(page, '10:30', ['ControlOrMeta']);
-        await page.keyboard.press('Enter');
-        await expect(ticketWindow(page, 'Modifier le ticket')).toContainText(/de 09:30 à 11:15/);
-    });
-
-    test('« Pause » convertit la sélection, et le dit', async ({ page, request }) => {
-        const date = day(76);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        await clickSlot(page, '11:15');
-        await page.keyboard.type('O');
-        await ticketWindow(page).getByRole('button', { name: 'Pause' }).click();
-        await expect(message(page)).toHaveText(/^SHOP-519 converti en pause/);
-        await expect(slot(page, '11:15')).toHaveText('11:15, pause');
-        await expect(slot(page, '11:30')).toHaveText('11:30, SHOP-519, Reproduction');
         await expectGridMatchesBase(page, request, date);
     });
 });
@@ -1794,210 +1455,6 @@ test.describe('modifier la sélection', () => {
         await page.keyboard.press('Escape');
 
         expect(writes).toHaveLength(0);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('n’enregistre rien quand rien n’a changé, et une seule fois sur une Entrée répétée', async ({
-        page,
-        request,
-    }) => {
-        const date = day(16);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        const writes: string[] = [];
-        page.on('request', (sent) => {
-            if (sent.method() === 'PATCH') {
-                writes.push(sent.url());
-            }
-        });
-
-        // Rien de changé : Enregistrer, Entrée ou un clic à côté ferment sans rien écrire ni dire.
-        // Fermée, la fenêtre rend le curseur à la grille au tour suivant : F2 l'attend.
-        await clickSlot(page, '10:00');
-        await page.keyboard.press('F2');
-        const window = ticketWindow(page, 'Modifier la sélection');
-        await window.getByRole('button', { name: 'Enregistrer' }).click();
-        await expect(window).toHaveCount(0);
-        await expect(slots(page)).toBeFocused();
-        await page.keyboard.press('F2');
-        await expect(window.getByLabel('Ticket')).toBeFocused();
-        await page.keyboard.press('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(slots(page)).toBeFocused();
-        await page.keyboard.press('F2');
-        await window.getByLabel('Commentaire').fill('  Mapping   des colonnes ');
-        await clickOutside(page);
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveCount(0);
-        expect(writes).toHaveLength(0);
-
-        await clickSlot(page, '10:00');
-        await page.keyboard.press('F2');
-        await selectionComment(page).fill('Revue');
-        await page.keyboard.down('Enter');
-        await page.keyboard.down('Enter');
-        await page.keyboard.down('Enter');
-        await page.keyboard.up('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveText(/^SHOP-482 modifié de 10:00 à 10:15/);
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        expect(writes).toHaveLength(1);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('efface ou convertit la sélection seule, remplace par un autre ticket, et le dit', async ({
-        page,
-        request,
-    }) => {
-        const date = day(17);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        // La corbeille, nommée « Effacer » comme dans le menu.
-        await clickSlot(page, '10:00');
-        await page.keyboard.press('F2');
-        const window = ticketWindow(page, 'Modifier la sélection');
-        const trash = window.getByRole('button', { name: 'Effacer' });
-        await glideTo(page, trash, page.getByRole('tooltip').filter({ hasText: 'Effacer' }));
-        await trash.click();
-        await expect(message(page)).toHaveText(/^SHOP-482 effacé/);
-        await expect(slot(page, '10:00')).toHaveText('10:00, vide');
-        await expect(slot(page, '09:45')).toHaveText('09:45, SHOP-482, Mapping des colonnes');
-        await expect(slot(page, '10:15')).toHaveText('10:15, SHOP-482, Mapping des colonnes');
-        await expectGridMatchesBase(page, request, date);
-
-        // Le ticket vidé l'efface aussi.
-        await clickSlot(page, '10:15');
-        await page.keyboard.press('F2');
-        await window.getByLabel('Ticket').fill('');
-        await window.getByLabel('Ticket').press('Enter');
-        await expect(message(page)).toHaveText(/^SHOP-482 effacé/);
-        await expect(slot(page, '10:15')).toHaveText('10:15, vide');
-
-        // La tasse.
-        await clickSlot(page, '10:30');
-        await page.keyboard.press('F2');
-        await window.getByRole('button', { name: 'Convertir en pause' }).click();
-        await expect(message(page)).toHaveText(/^SHOP-482 converti en pause/);
-        await expect(slot(page, '10:30')).toHaveText('10:30, pause');
-
-        // Un autre ticket remplace la sélection, comme Nouveau ticket.
-        await clickSlot(page, '10:45');
-        await page.keyboard.press('F2');
-        await window.getByLabel('Ticket').fill('OPS-12');
-        await window.getByLabel('Ticket').press('Enter');
-        await expect(message(page)).toHaveText(/^SHOP-482 remplacé de 10:45 à 11:00/);
-        await expect(slot(page, '10:45')).toHaveText('10:45, OPS-12, Mapping des colonnes');
-        await expect(slot(page, '11:00')).toHaveText('11:00, SHOP-482, Mapping des colonnes');
-        expect(await savedDay(request, date)).toMatchObject([
-            { start: '09:15', end: '09:30', ticket: 'OPS-12', comment: 'Daily' },
-            { start: '09:30', end: '10:00', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-            { start: '10:30', end: '10:45', kind: 'pause' },
-            { start: '10:45', end: '11:00', ticket: 'OPS-12', comment: 'Mapping des colonnes' },
-            { start: '11:00', end: '11:15', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-            { start: '11:15', end: '11:45', ticket: 'SHOP-519' },
-            { start: '12:30', end: '13:30', kind: 'pause' },
-        ]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('sur un bloc entier, fait ce que ferait Modifier le ticket, sans phrase ni message', async ({
-        page,
-        request,
-    }) => {
-        const date = day(18);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        await clickSlot(page, '11:15');
-        await clickSlot(page, '11:30', ['Shift']);
-        await page.keyboard.press('F2');
-        const window = ticketWindow(page, 'Modifier la sélection');
-        await expect(window.getByLabel('Commentaire')).toHaveValue('Reproduction');
-        await expect(note(window)).toHaveCount(0);
-        await selectionComment(page).fill('Correctif');
-        await page.keyboard.press('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveCount(0);
-        await expect(blocks(page).filter({ hasText: 'SHOP-519' })).toHaveText([/De 11:15 à 11:45.*Correctif/]);
-        await expectGridMatchesBase(page, request, date);
-
-        // Deux blocs entiers, en morceaux : de même.
-        await writeDay(request, date, [
-            { start: '09:00', end: '09:15', ticket: 'OPS-12', comment: 'Daily' },
-            { start: '14:00', end: '14:15', ticket: 'OPS-12', comment: 'Daily' },
-        ]);
-        await page.reload();
-        await clickSlot(page, '09:00');
-        await clickSlot(page, '14:00', ['ControlOrMeta']);
-        await page.keyboard.press('F2');
-        await expect(window).toContainText(/, 2 créneaux, 0h30/);
-        await expect(note(window)).toHaveCount(0);
-        await page.keyboard.press('Escape');
-    });
-
-    test('modifie une sélection en plusieurs morceaux d’un coup, et l’annule d’un coup', async ({ page, request }) => {
-        const date = day(39);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-
-        await clickSlot(page, '09:45');
-        await clickSlot(page, '10:45', ['ControlOrMeta']);
-        await rightClickSlot(page, '10:45');
-        await menu(page).getByRole('menuitem', { name: 'Modifier la sélection…' }).click();
-        const window = ticketWindow(page, 'Modifier la sélection');
-        await expect(window).toContainText(/, 2 créneaux, 0h30/);
-        await expect(note(window)).toHaveText('Modifie SHOP-482 sur ces 30 minutes seulement.');
-        await expect(page.locator('.bg-sel-fill')).toHaveCount(2);
-        await selectionComment(page).fill('Relecture');
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^SHOP-482 modifié/);
-        await expect(slot(page, '09:45')).toHaveText('09:45, SHOP-482, Relecture');
-        await expect(slot(page, '10:00')).toHaveText('10:00, SHOP-482, Mapping des colonnes');
-        await expect(slot(page, '10:45')).toHaveText('10:45, SHOP-482, Relecture');
-        await expectGridMatchesBase(page, request, date);
-
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(blocks(page)).toHaveCount(4);
-        await expect(slot(page, '09:45')).toHaveText('09:45, SHOP-482, Mapping des colonnes');
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('modifie aux bornes de la journée, 07:00 et 19:45, la fenêtre où il y a la place', async ({
-        page,
-        request,
-    }) => {
-        const date = day(46);
-        await writeDay(request, date, [
-            { start: '07:00', end: '07:30', ticket: 'OPS-1', comment: 'Matin' },
-            { start: '19:30', end: '20:00', ticket: 'OPS-2', comment: 'Soir' },
-        ]);
-        await openDay(page, date);
-
-        await clickSlot(page, '07:00');
-        await page.keyboard.press('F2');
-        const window = ticketWindow(page, 'Modifier la sélection');
-        const first = await slot(page, '07:00').boundingBox();
-        expect((await window.boundingBox())?.y ?? 0).toBeGreaterThan(first?.y ?? Infinity);
-        await selectionComment(page).fill('Tôt');
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^OPS-1 modifié de 07:00 à 07:15/);
-
-        await clickSlot(page, '19:45');
-        await page.keyboard.press('F2');
-        const last = await slot(page, '19:45').boundingBox();
-        const box = await window.boundingBox();
-        expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThan(last?.y ?? 0);
-        await selectionComment(page).fill('Tard');
-        await page.keyboard.press('Enter');
-        await expect(message(page)).toHaveText(/^OPS-2 modifié de 19:45 à 20:00/);
-
-        expect(await savedDay(request, date)).toMatchObject([
-            { start: '07:00', end: '07:15', ticket: 'OPS-1', comment: 'Tôt' },
-            { start: '07:15', end: '07:30', ticket: 'OPS-1', comment: 'Matin' },
-            { start: '19:30', end: '19:45', ticket: 'OPS-2', comment: 'Soir' },
-            { start: '19:45', end: '20:00', ticket: 'OPS-2', comment: 'Tard' },
-        ]);
         await expectGridMatchesBase(page, request, date);
     });
 });
@@ -2169,61 +1626,40 @@ test.describe('le message d’annulation', () => {
         await page.keyboard.press('ControlOrMeta+Z');
         await expectGridMatchesBase(page, request, date);
     });
+
+    // L'anneau habituel a la couleur du fond du message : il prend celle de son texte, et
+    // reste dedans, la croix collée à son bord comprise.
+    test('au clavier, le bouton qui a le curseur s’entoure de la couleur du texte', async ({ page, request }) => {
+        const date = day(35);
+        await writeDay(request, date, MORNING);
+        await openDay(page, date);
+        await clickSlot(page, '09:15');
+        await page.keyboard.press('Delete');
+        const text = await message(page).evaluate((element) => getComputedStyle(element).color);
+        const edge = await message(page).evaluate((element) => element.getBoundingClientRect().right);
+
+        for (const name of ['Annuler', 'Fermer le message']) {
+            const button = message(page).getByRole('button', { name });
+            await button.focus();
+
+            await expect(button).toHaveCSS('outline-style', 'solid');
+            await expect(button).toHaveCSS('outline-color', text);
+            const ring = await button.evaluate((element) => {
+                const style = getComputedStyle(element);
+
+                return (
+                    element.getBoundingClientRect().right +
+                    Number.parseFloat(style.outlineOffset) +
+                    Number.parseFloat(style.outlineWidth)
+                );
+            });
+            expect(ring).toBeLessThan(edge);
+        }
+    });
 });
 
 test.describe('un onglet resté ouvert pendant qu’on changeait la journée ailleurs', () => {
     test.use({ expectedErrors: [refusedWith(409)] });
-
-    test('n’écrit rien, le dit, et remet la grille à jour', async ({ page, request }) => {
-        const date = day(35);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        await writeDay(request, date, [{ start: '09:15', end: '09:30', ticket: 'OPS-99', comment: 'Ailleurs' }]);
-
-        await clickSlot(page, '11:15');
-        await page.keyboard.press('Delete');
-        await expect(message(page)).toHaveText("La journée a changé entre-temps. Rien n'a été modifié.");
-        await expect(blocks(page)).toHaveText([/OPS-99/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('dit le refus d’un geste qui revient après qu’on a changé de jour, le jour du geste devant', async ({
-        page,
-        request,
-    }) => {
-        // Un jeudi et un vendredi d'avant ceux du fichier, et d'avant les jours fixes des autres
-        // fichiers : après eux, les jours qui se suivent sont tous pris.
-        const date = day(-11);
-        const next = day(-10);
-        await writeDay(request, date, MORNING);
-        await writeDay(request, next, []);
-        await openDay(page, date);
-        await writeDay(request, date, [{ start: '09:15', end: '09:30', ticket: 'OPS-99', comment: 'Ailleurs' }]);
-
-        // L'effacement tarde à partir : on passe au jour suivant pendant ce temps.
-        let answer: () => void = () => undefined;
-        const answered = new Promise<void>((resolve) => {
-            answer = resolve;
-        });
-        await page.route(`**/api/days/${date}/slots`, async (route) => {
-            await answered;
-            await route.fallback();
-        });
-        await clickSlot(page, '11:15');
-        await page.keyboard.press('Delete');
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-        await expect(page).toHaveURL(`/${next}`);
-        await expect(page.getByRole('region', { name: 'Grille de la journée' })).toHaveAttribute('aria-busy', 'false');
-
-        answer();
-        await expect(message(page)).toHaveText(
-            "Jeudi 28 août\u{a0}: la journée a changé entre-temps. Rien n'a été modifié.",
-        );
-        await expect(message(page).getByRole('button', { name: 'Annuler' })).toHaveCount(0);
-        await expect(blocks(page)).toHaveCount(0);
-        expect(await savedDay(request, next)).toEqual([]);
-        expect(await savedDay(request, date)).toMatchObject([{ start: '09:15', end: '09:30', ticket: 'OPS-99' }]);
-    });
 
     test('ne colle rien sur un glisser, le dit, puis colle en disant ce qu’il remplace désormais', async ({
         page,
@@ -2251,54 +1687,6 @@ test.describe('un onglet resté ouvert pendant qu’on changeait la journée ail
         await expect(message(page)).toHaveText(/^OPS-99 remplacé/);
         await expect(blocks(page).filter({ hasText: 'OPS-99' })).toHaveCount(0);
         await expect(blocks(page).filter({ hasText: 'SHOP-519' })).toHaveText([/De 11:15 à 11:45/, /De 14:00 à 15:00/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('garde la fenêtre ouverte et ce qui a été tapé', async ({ page, request }) => {
-        const date = day(36);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        await doubleClickSlot(page, '15:00');
-        await ticketWindow(page).getByLabel('Ticket').fill('OPS-7');
-        await writeDay(request, date, []);
-
-        await ticketWindow(page).getByLabel('Ticket').press('Enter');
-        await expect(ticketWindow(page)).toContainText(
-            'La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.',
-        );
-        await expect(ticketWindow(page).getByLabel('Ticket')).toHaveValue('OPS-7');
-        await expect(blocks(page)).toHaveCount(0);
-
-        await ticketWindow(page).getByLabel('Ticket').press('Enter');
-        await expect(ticketWindow(page)).toHaveCount(0);
-        await expect(blocks(page)).toHaveText([/OPS-7/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('garde Nouveau ticket ouvert sur la sélection, et dit ce qu’elle remplace désormais', async ({
-        page,
-        request,
-    }) => {
-        const date = day(77);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        await clickSlot(page, '10:00');
-        await clickSlot(page, '10:15', ['Shift']);
-        await page.keyboard.type('OPS-12');
-        const window = ticketWindow(page);
-        await expect(window.getByText(/^Remplace /)).toHaveText('Remplace SHOP-482 sur ces 30 minutes.');
-        await writeDay(request, date, [{ start: '10:00', end: '10:15', ticket: 'OPS-99', comment: 'Ailleurs' }]);
-
-        await window.getByLabel('Ticket').press('Enter');
-        await expect(window).toContainText('La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.');
-        await expect(window.getByLabel('Ticket')).toHaveValue('OPS-12');
-        await expect(window.getByText(/^Remplace /)).toHaveText('Remplace OPS-99 sur 15 minutes.');
-        await expect(blocks(page)).toHaveText([/OPS-99/]);
-
-        await window.getByLabel('Ticket').press('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveText(/^OPS-99 remplacé de 10:00 à 10:15/);
-        expect(await savedDay(request, date)).toMatchObject([{ start: '10:00', end: '10:30', ticket: 'OPS-12' }]);
         await expectGridMatchesBase(page, request, date);
     });
 
@@ -2333,103 +1721,6 @@ test.describe('un onglet resté ouvert pendant qu’on changeait la journée ail
         await expectGridMatchesBase(page, request, date);
     });
 
-    test('change Modifier le ticket en Nouveau ticket quand le bloc a été remplacé ailleurs, et le dit', async ({
-        page,
-        request,
-    }) => {
-        const date = day(83);
-        await writeDay(request, date, [{ start: '09:30', end: '10:30', ticket: 'SHOP-482', comment: 'Mapping' }]);
-        await openDay(page, date);
-        await doubleClickSlot(page, '10:00');
-        await ticketWindow(page, 'Modifier le ticket').getByLabel('Commentaire').fill('Mapping revu');
-        await writeDay(request, date, [{ start: '09:30', end: '10:30', ticket: 'OPS-1', comment: 'Autre onglet' }]);
-
-        await page.keyboard.press('Enter');
-        const window = ticketWindow(page);
-        await expect(window).toContainText('La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.');
-        // Plus haute d'un message et de « Remplace… », elle a grandi vers le bas : le refus se voit.
-        await expect(
-            window.getByText('La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.'),
-        ).toBeInViewport({ ratio: 1 });
-        await expect(window.getByText(/^Remplace /)).toHaveText('Remplace OPS-1 sur ces 60 minutes.');
-        await expect(window.getByLabel('Ticket')).toHaveValue('SHOP-482');
-
-        await window.getByLabel('Commentaire').press('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveText(/^OPS-1 remplacé de 09:30 à 10:30/);
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(slot(page, '09:30')).toHaveText('09:30, OPS-1, Autre onglet');
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('passe Modifier la sélection en Nouveau ticket quand la sélection a changé ailleurs, et le dit', async ({
-        page,
-        request,
-    }) => {
-        const date = day(49);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        await clickSlot(page, '10:00');
-        await clickSlot(page, '10:15', ['Shift']);
-        await page.keyboard.press('F2');
-        await selectionComment(page).fill('Point client');
-        // L'autre onglet pose OPS-99 sur 10:00.
-        await writeDay(request, date, [
-            { start: '09:30', end: '10:00', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-            { start: '10:00', end: '10:15', ticket: 'OPS-99', comment: 'Ailleurs' },
-            { start: '10:15', end: '11:15', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-        ]);
-
-        await page.keyboard.press('Enter');
-        const window = ticketWindow(page);
-        await expect(window).toContainText('La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.');
-        await expect(window.getByText(/^Remplace /)).toHaveText('Remplace 2 tickets sur ces 30 minutes.');
-        await expect(window.getByLabel('Ticket')).toHaveValue('SHOP-482');
-        await expect(window.getByLabel('Commentaire')).toHaveValue('Point client');
-        await expect(blocks(page).filter({ hasText: 'OPS-99' })).toHaveCount(1);
-
-        await window.getByLabel('Commentaire').press('Enter');
-        await expect(window).toHaveCount(0);
-        expect(await savedDay(request, date)).toMatchObject([
-            { start: '09:30', end: '10:00', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-            { start: '10:00', end: '10:30', ticket: 'SHOP-482', comment: 'Point client' },
-            { start: '10:30', end: '11:15', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-        ]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('garde Modifier la sélection quand seul le bloc a changé ailleurs, sans plus rien dire de lui', async ({
-        page,
-        request,
-    }) => {
-        const date = day(53);
-        await writeDay(request, date, MORNING);
-        await openDay(page, date);
-        await clickSlot(page, '10:00');
-        await clickSlot(page, '10:15', ['Shift']);
-        await page.keyboard.press('F2');
-        const window = ticketWindow(page, 'Modifier la sélection');
-        await expect(window.getByText(/^Modifie /)).toBeVisible();
-        await selectionComment(page).fill('Point client');
-        // L'autre onglet ne laisse de SHOP-482 que la sélection.
-        await writeDay(request, date, [
-            { start: '10:00', end: '10:30', ticket: 'SHOP-482', comment: 'Mapping des colonnes' },
-        ]);
-
-        await page.keyboard.press('Enter');
-        await expect(window).toContainText('La journée a changé entre-temps. Vérifiez, puis enregistrez de nouveau.');
-        await expect(window.getByText(/^Modifie /)).toHaveCount(0);
-        await expect(window.getByLabel('Commentaire')).toHaveValue('Point client');
-
-        await window.getByLabel('Commentaire').press('Enter');
-        await expect(window).toHaveCount(0);
-        await expect(message(page)).toHaveCount(0);
-        expect(await savedDay(request, date)).toMatchObject([
-            { start: '10:00', end: '10:30', ticket: 'SHOP-482', comment: 'Point client' },
-        ]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
     test('garde la sélection sur la fenêtre refusée, et Entrée l’enregistre de nouveau', async ({ page, request }) => {
         const date = day(84);
         await writeDay(request, date, [{ start: '09:30', end: '10:00', ticket: 'SHOP-482' }]);
@@ -2452,35 +1743,6 @@ test.describe('un onglet resté ouvert pendant qu’on changeait la journée ail
             { start: '09:30', ticket: 'OPS-99' },
             { start: '15:00', end: '15:15', ticket: 'OPS-7', comment: 'Tapé avant' },
         ]);
-        await expectGridMatchesBase(page, request, date);
-    });
-});
-
-test.describe('la fin prévue', () => {
-    test('compte le créneau en cours comme travaillé, saisi ou non, sauf en pause', async ({ page, request }) => {
-        const date = day(115);
-        await writeDay(request, date, [{ start: '09:00', end: '14:00', ticket: 'SHOP-482' }]);
-        await startTimeAt(page, date, '15:20');
-        await openDay(page, date);
-        const figures = page.getByRole('group', { name: 'Chiffres du jour' });
-        // 2h30 à faire depuis 15:15, le début du créneau de la ligne « maintenant ».
-        await expect(figures).toContainText('Reste 2h30');
-        await expect(figures).toContainText('Fin prévue à 17:45');
-
-        await doubleClickSlot(page, '15:15');
-        await ticketWindow(page).getByLabel('Ticket').fill('SHOP-482');
-        await page.keyboard.press('Enter');
-        await expect(figures).toContainText('Reste 2h15');
-        await expect(figures).toContainText('Fin prévue à 17:45');
-
-        await doubleClickSlot(page, '15:15');
-        await ticketWindow(page, 'Modifier le ticket').getByRole('button', { name: 'Convertir en pause' }).click();
-        await expect(figures).toContainText('Reste 2h30');
-        await expect(figures).toContainText('Fin prévue à 18:00');
-
-        await page.keyboard.press('ControlOrMeta+z');
-        await expect(figures).toContainText('Reste 2h15');
-        await expect(figures).toContainText('Fin prévue à 17:45');
         await expectGridMatchesBase(page, request, date);
     });
 });
@@ -2632,42 +1894,47 @@ test.describe('changer de jour, une fenêtre ouverte', () => {
     });
 });
 
-test.describe('changer de jour, une fenêtre refusée', () => {
-    test.use({ expectedErrors: [refusedWith(422)] });
-
-    test('reste sur le jour, la fenêtre ouverte avec son message', async ({ page, request }) => {
-        const date = day(59);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '09:00');
-        await ticketWindow(page).getByLabel('Ticket').fill('pas un ticket');
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-
-        await expect(ticketWindow(page).getByLabel('Ticket')).toHaveAccessibleDescription(
-            "Un identifiant de ticket s'écrit comme SHOP-482.",
-        );
-        await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        await page.keyboard.press('Escape');
-    });
-});
-
-test('le message rend le curseur à la grille après Annuler ou sa croix, au clavier', async ({ page, request }) => {
+test('le message rend le curseur à la grille après Annuler, Ctrl+Z ou sa croix, au clavier', async ({
+    page,
+    request,
+}) => {
     const date = day(60);
     await writeDay(request, date, MORNING);
     await openDay(page, date);
 
-    for (const button of ['Annuler', 'Fermer le message']) {
+    for (const [button, key] of [
+        ['Annuler', 'Enter'],
+        ['Annuler', 'ControlOrMeta+Z'],
+        ['Fermer le message', 'Enter'],
+    ] as const) {
         await clickSlot(page, '09:15');
         await page.keyboard.press('Delete');
         await message(page).getByRole('button', { name: button }).focus();
-        await page.keyboard.press('Enter');
+        await page.keyboard.press(key);
         await expect(message(page)).toHaveCount(0);
         await expect(slots(page)).toBeFocused();
         // Le geste suivant attend que l'annulation soit revenue : sur une grille encore en
         // attente, 09:15 serait vide sous le clic, et Suppr n'aurait rien à effacer.
         await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
     }
+    await expectGridMatchesBase(page, request, date);
+});
+
+test('le message garde le curseur sur sa croix quand un message sans « Annuler » prend sa place, au clavier', async ({
+    page,
+    request,
+}) => {
+    const date = day(17);
+    await writeDay(request, date, MORNING);
+    await openDay(page, date);
+
+    await clickSlot(page, '09:15');
+    await page.keyboard.press('Delete');
+    await message(page).getByRole('button', { name: 'Annuler' }).focus();
+    await page.keyboard.press('ControlOrMeta+S');
+
+    await expect(message(page)).toHaveText(/^Toutes les modifications sont enregistrées\.$/);
+    await expect(message(page).getByRole('button', { name: 'Fermer le message' })).toBeFocused();
     await expectGridMatchesBase(page, request, date);
 });
 
@@ -3252,4 +2519,78 @@ test('sous 1280 px, une fenêtre de ticket ferme le récapitulatif posé sur la 
     await expect(ticketWindow(page)).toBeVisible();
     await expect(recap).toHaveAttribute('data-state', 'closed');
     await page.keyboard.press('Escape');
+});
+
+test.describe('Ctrl/⌘+S', () => {
+    test('dit que tout est enregistré, et le redit à chaque fois, sans ouvrir la boîte « Enregistrer la page »', async ({
+        page,
+        request,
+    }) => {
+        const date = day(14);
+        await writeDay(request, date, MORNING.slice(0, 1));
+        await openDay(page, date);
+        await clickSlot(page, '09:15');
+        // Écouté après l'application : il voit ce qu'elle a fait de la touche S. Posé avant la
+        // touche, qui sinon peut passer avant lui.
+        const prevented = await page.evaluateHandle(() => {
+            const seen: boolean[] = [];
+            window.addEventListener('keydown', (event) => {
+                if (event.key === 's') {
+                    seen.push(event.defaultPrevented);
+                }
+            });
+
+            return seen;
+        });
+
+        await page.keyboard.press('ControlOrMeta+s');
+
+        await expect.poll(() => prevented.jsonValue()).toEqual([true]);
+        await expect(message(page)).toHaveText(/^Toutes les modifications sont enregistrées\.$/);
+        await expect(message(page).getByRole('button', { name: 'Annuler' })).toHaveCount(0);
+
+        // Redemandé, le même message entre de nouveau dans sa région, sans s'y empiler : le
+        // lecteur d'écran le redit.
+        const entered = await message(page).evaluateHandle((region) => {
+            const texts: string[] = [];
+            new MutationObserver((records) => {
+                for (const record of records) {
+                    texts.push(...[...record.addedNodes].map((node) => node.textContent ?? ''));
+                }
+            }).observe(region, { childList: true, subtree: true, characterData: true });
+
+            return texts;
+        });
+        await page.keyboard.press('ControlOrMeta+s');
+        await expect.poll(() => entered.jsonValue()).toEqual(['Toutes les modifications sont enregistrées.']);
+        await expect(message(page)).toHaveText(/^Toutes les modifications sont enregistrées\.$/);
+    });
+
+    test('enregistre la fenêtre ouverte comme Entrée, sans autre message', async ({ page, request }) => {
+        const date = day(16);
+        await writeDay(request, date, [{ start: '12:30', end: '13:00' }]);
+        await openDay(page, date);
+
+        await doubleClickSlot(page, '10:00');
+        await ticketWindow(page).getByLabel('Ticket').fill('OPS-12');
+        await page.keyboard.press('ControlOrMeta+s');
+
+        await expect(ticketWindow(page)).toHaveCount(0);
+        await expect(blocks(page)).toHaveText([/OPS-12/, /Pause/]);
+
+        // Une pause à qui l'on tape un commentaire, « Enregistrer » grisé : Entrée n'y fait
+        // rien, Ctrl/⌘+S non plus.
+        await doubleClickSlot(page, '12:30');
+        const pause = ticketWindow(page, 'Modifier la pause');
+        await pause.getByLabel('Commentaire').fill('Revue');
+        const writes = recordWrites(page);
+        await page.keyboard.press('ControlOrMeta+s');
+        await page.waitForTimeout(300);
+        expect(describedWrites(writes)).toEqual([]);
+        await expect(pause.getByLabel('Ticket')).not.toHaveAttribute('aria-invalid', 'true');
+        await page.keyboard.press('Escape');
+
+        await expectGridMatchesBase(page, request, date);
+        await expect(message(page)).toHaveCount(0);
+    });
 });

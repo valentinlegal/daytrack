@@ -3,7 +3,8 @@
 namespace App\Jira;
 
 /**
- * Ce qu'une écriture d'heures a donné.
+ * Ce qu'une écriture d'heures a donné, hors d'un refus du jeton : celui-là se dit par
+ * JiraFailure, comme pour tout appel à Jira.
  */
 enum WriteOutcome
 {
@@ -16,16 +17,4 @@ enum WriteOutcome
     case NotFound;
     /** Jira demande encore de ralentir, après plusieurs attentes. */
     case Throttled;
-    /** Jira refuse le jeton : plus rien ne passera. */
-    case Refused;
-    case MissingScope;
-
-    public function failure(): ?JiraFailure
-    {
-        return match ($this) {
-            self::Refused => JiraFailure::Refused,
-            self::MissingScope => JiraFailure::MissingScope,
-            default => null,
-        };
-    }
 }

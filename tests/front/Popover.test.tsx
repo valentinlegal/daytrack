@@ -5,21 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { Button } from '../../assets/components/Button';
 import { type Measurable, Popover } from '../../assets/components/Popover';
+import './jsdom';
 
 // React vérifie que ses rendus de test passent par act().
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-// Radix suit la taille de la fenêtre ; jsdom ne la mesure pas.
-(globalThis as Partial<Pick<typeof globalThis, 'ResizeObserver'>>).ResizeObserver ??= class {
-    observe(): void {
-        // Rien ne change de taille.
-    }
-    unobserve(): void {
-        // Rien n'est observé.
-    }
-    disconnect(): void {
-        // Rien n'est observé.
-    }
-};
 
 function nothing(): void {
     // La fenêtre reste ouverte.

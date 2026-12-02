@@ -13,14 +13,22 @@
 # rien que personne n'ait écrit, et la laisser en retard casse les tests sans dire
 # pourquoi.
 #
-# Il finit par relancer l'application : elle garde le code en mémoire d'une requête à
-# l'autre, et sa surveillance des fichiers ne voit pas toujours qu'il a changé. Sans
-# relance, elle peut servir l'ancien code sans rien dire. « --restart » ne fait que
-# cette relance, en quelques secondes : avant d'essayer l'application après une
-# modification.
+# Il finit par relancer l'application, après avoir vérifié qu'elle sert le code de ce
+# dossier : un autre clone ou un autre dossier de travail du même dépôt peut l'avoir
+# démarrée. Elle recharge d'elle-même le code qui change ; la relance la fait repartir
+# de ce qui est sur le disque. « --restart » ne fait que cette vérification et cette
+# relance, en quelques secondes : avant d'essayer l'application.
+#
+# Un worktree git a sa propre copie de l'environnement, à côté de celle du dossier
+# principal : ses conteneurs, ses ports et son image, ses bases étant déjà dans son
+# dossier. Le script la règle dans « compose.override.yaml », que Compose lit tout seul :
+# toute commande lancée dans le worktree vise alors sa copie. Trois copies au plus, en
+# plus de celle du dossier principal : chacune prend environ 550 Mo de mémoire. Ce
+# réglage tient la place de la copie ; « --stop » arrête la copie et rend sa place.
 #
 #   bin/setup
 #   bin/setup --restart
+#   bin/setup --stop
 #
 set -euo pipefail
 
@@ -28,7 +36,11 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 
 COMPOSE="docker compose"
 
+MAX_COPIES=3
+OVERRIDE=compose.override.yaml
+
 restart_only=false
+stop_only=false
 
 # Pas de « for argument in "$@" » : sous « set -u », le bash 3.2 livré avec macOS
 # traite « $@ » sans argument comme une variable non définie.
@@ -39,13 +51,16 @@ while [ $# -gt 0 ]; do
 Met l'environnement de développement à niveau : conteneurs, dépendances, migrations,
 puis relance l'application pour qu'elle serve le code de ce dossier.
 À lancer après un clone, un « git pull », et après chaque changement de branche.
+Dans un worktree git, démarre sa propre copie, à côté de celle du dossier principal.
 
   bin/setup
   bin/setup --restart    relance seulement l'application, avant de l'essayer
+  bin/setup --stop       dans un worktree : arrête sa copie et rend sa place
 USAGE
             exit 0
             ;;
         --restart) restart_only=true ;;
+        --stop) stop_only=true ;;
         *) echo "Option inconnue : $1" >&2; exit 2 ;;
     esac
     shift
@@ -65,6 +80,90 @@ console() { $COMPOSE exec -T app php bin/console "$@" --no-interaction; }
 unavailable_migrations() {
     console doctrine:migrations:status --no-ansi 2>/dev/null \
         | awk -F'|' '/Executed Unavailable/ { gsub(/[^0-9]/, "", $4); print $4; exit }' || true
+}
+
+# Les ports de la copie donnée ; 0 est celle du dossier principal.
+app_port() { echo $((8443 + 10 * ${1:-0})); }
+jira_port() { echo $((8444 + 10 * ${1:-0})); }
+
+# Un worktree a son propre dossier git, distinct de celui du dépôt. Hors de git, dans
+# une archive par exemple, c'est la copie principale.
+in_worktree() {
+    local own common
+    own="$(git rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+    common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+    [ "$own" != "$common" ]
+}
+
+# La copie que réclame un réglage écrit par ce script ; rien pour un autre fichier.
+claimed_copy() {
+    [ -f "$1" ] || return 0
+    sed -n 's|^# Écrit par bin/setup pour la copie \([1-9]\) .*|\1|p' "$1" | head -1
+}
+
+current_copy() { claimed_copy "$OVERRIDE"; }
+
+# Les copies que réclament les autres worktrees du dépôt : « numéro dossier », une par
+# ligne. Seul le réglage tient une place, dès qu'il est écrit : quelques millisecondes
+# après cette lecture, quand la construction qui suit dure des minutes. Un worktree dont
+# la copie s'est arrêtée la garde, et la retrouve à sa reprise ; un worktree supprimé,
+# dont le dossier a disparu, ne réclame plus rien.
+claims_elsewhere() {
+    local tree
+    git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r tree; do
+        [ "$tree" -ef . ] || printf '%s %s\n' "$(claimed_copy "$tree/$OVERRIDE")" "$tree"
+    done | grep '^[1-9] ' || true
+}
+
+# Le worktree qui réclame la copie donnée ; rien si elle est libre.
+copy_holder() { printf '%s\n' "$claims" | sed -n "s|^$1 ||p" | head -1; }
+
+# Une place pour ce worktree : celle qu'il a déjà, sinon la première que personne ne
+# réclame.
+choose_copy() {
+    local copy
+    for copy in $(current_copy) $(seq 1 "$MAX_COPIES"); do
+        if [ -z "$(copy_holder "$copy")" ]; then
+            echo "$copy"
+            return 0
+        fi
+    done
+    return 1
+}
+
+refuse_copy() {
+    local copy listing=''
+    for copy in $(seq 1 "$MAX_COPIES"); do
+        listing="$listing
+    https://localhost:$(app_port "$copy")    $(copy_holder "$copy")"
+    done
+    warn "Les $MAX_COPIES copies sont prises, en plus de celle du dossier principal :$listing
+  Libérez-en une par « bin/setup --stop », lancé dans son dossier, puis relancez bin/setup."
+}
+
+# Le réglage de Compose de ce worktree. Un fichier que le script n'a pas écrit reste tel
+# quel : c'est un réglage de la main de quelqu'un.
+write_override() {
+    if [ -f "$OVERRIDE" ] && ! head -1 "$OVERRIDE" | grep -q '^# Écrit par bin/setup'; then
+        warn "$OVERRIDE existe déjà, et bin/setup ne l'a pas écrit : il ne le remplace pas.
+  Retirez-le pour que ce worktree ait sa propre copie."
+        return 1
+    fi
+    cat > "$OVERRIDE" <<YAML
+# Écrit par bin/setup pour la copie $1 de l'environnement, celle de ce worktree : il le réécrit à chaque lancement.
+name: daytrack-v2-$1
+services:
+  app:
+    image: daytrack-v2-$1-dev
+    container_name: daytrack-v2-$1-app
+    ports: !override ["127.0.0.1:$(app_port "$1"):8443"]
+  jira:
+    image: daytrack-v2-$1-dev
+    container_name: daytrack-v2-$1-jira
+    ports: !override ["127.0.0.1:$(jira_port "$1"):8444"]
+  node:
+    container_name: daytrack-v2-$1-node
+YAML
 }
 
 # La relance passe par l'interface d'administration du serveur, qui n'écoute que dans
@@ -89,14 +188,54 @@ restart_app() {
     echo "Relancée : elle sert le code de ce dossier, $PWD."
 }
 
-if [ "$restart_only" = true ]; then
-    step 'Application'
-    restart_app
+show_addresses() {
+    printf '  Application    https://localhost:%s\n' "$(app_port "$copy")"
+    printf '  Jira simulé    https://localhost:%s/_simulation\n' "$(jira_port "$copy")"
+}
+
+# La copie de ce dossier : 0, celle du dossier principal, ou celle de ce worktree.
+copy=0
+claims=''
+
+if [ "$stop_only" = true ]; then
+    if ! in_worktree || [ -z "$(current_copy)" ]; then
+        warn "Aucune copie à arrêter ici : « --stop » ne sert que dans un worktree que bin/setup a démarré."
+        exit 1
+    fi
+    step 'Arrêt de la copie'
+    $COMPOSE down
+    # Sans réglage, Compose viserait la copie principale, en silence : un test lancé ici
+    # passerait sur le code d'un autre dossier. Ce réglage-ci vise une copie qui n'existe
+    # pas, et toute commande y échoue, jusqu'au prochain bin/setup.
+    cat > "$OVERRIDE" <<'YAML'
+# Écrit par bin/setup --stop : ce worktree n'a plus de copie. Lancez bin/setup pour lui en redonner une.
+name: daytrack-v2-arretee
+YAML
+    echo 'Arrêtée : sa place est libre.'
     exit 0
 fi
 
+if [ "$restart_only" = true ]; then
+    if in_worktree; then copy="$(current_copy)"; fi
+    step 'Application'
+    restart_app
+    show_addresses
+    exit 0
+fi
+
+if in_worktree; then
+    step 'Copie de ce worktree'
+    claims="$(claims_elsewhere)"
+    if ! copy="$(choose_copy)"; then
+        refuse_copy
+        exit 1
+    fi
+    write_override "$copy"
+    echo "Copie $copy, sur https://localhost:$(app_port "$copy")."
+fi
+
 step 'Images'
-$COMPOSE build app
+$COMPOSE build app node
 
 # Les dépendances AVANT de démarrer l'application : elle tourne en mode worker, et
 # un worker qui ne trouve pas « vendor » au démarrage fait tomber le conteneur.
@@ -158,5 +297,4 @@ step 'Application'
 restart_app
 
 printf '\nPrêt.\n'
-printf '  Application    https://localhost:8443\n'
-printf '  Jira simulé    https://localhost:8444/_simulation\n'
+show_addresses

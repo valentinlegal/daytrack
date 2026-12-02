@@ -47,6 +47,11 @@ export class DaySessions {
         return this.shown;
     }
 
+    /** Les journées dont des gestes partent peut-être encore : l'affichée, et celles qu'on vient de quitter. */
+    writing(): DaySession[] {
+        return [...(this.shown === null ? [] : [this.shown]), ...this.leaving.values()];
+    }
+
     private leave(session: DaySession): void {
         session.close();
         this.leaving.set(session.date, session);

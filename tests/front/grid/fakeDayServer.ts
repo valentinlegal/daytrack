@@ -1,13 +1,18 @@
+import { untilRefusal } from '../../../assets/day/recurrenceText';
 import type { SlotChange } from '../../../assets/grid/changes';
-import { type DayState, readDay } from '../../../assets/grid/day';
+import { type DayState, reachingRecurrence, readDay } from '../../../assets/grid/day';
 import type { DayApi, RecurrenceResult, SendResult, WriteResult } from '../../../assets/grid/daySession';
 import type { UntilRewind, UntilStep } from '../../../assets/grid/history';
 import {
     earliestClash,
+    fallsOn,
     firstClash,
+    monthlyChoices,
+    reaches,
     type Recurrence,
     type RecurrenceRule,
     type Rhythm,
+    sameRhythm,
     type SeenRecurrence,
     type TimedSchedule,
 } from '../../../assets/grid/recurrence';
@@ -46,18 +51,24 @@ import type { Violation } from '../../../assets/serverApi';
  * Il sait les rythmes du vrai (src/Recurrence/Rhythm.php) : chaque semaine ou une semaine sur
  * 2, 3 ou 4, le n-ième jour de la semaine du mois ou le dernier, une date du mois ; il refuse
  * une règle comme RecurrenceRuleInput, et un rythme mensuel que le jour du bloc ne permet pas.
- * Jamais deux récurrences sur un créneau (DayWriter::assertFree) : celle qu'on crée, qu'on
+ * Jamais deux récurrences sur un créneau (ClashGuard::assertFree) : celle qu'on crée, qu'on
  * coupe ou dont on repousse la fin se refuse sous « recurrence.rhythm » si une autre y revient
  * un même jour après aujourd'hui, et annuler ou rétablir qui la prolongerait sur un créneau
  * pris se refuse comme une journée changée ailleurs. Des récurrences nées avant ce refus
  * peuvent se croiser encore (beforeClashRule).
  *
- * Il est écrit sans rien prendre au moteur — ni sa grille, ni ses plages, ni ses
- * récurrences : ce que le moteur envoie de travers, il le refuse au lieu de le comprendre
- * comme lui. Seule la recherche d'un créneau pris vient du moteur (firstClash, earliestClash) :
- * elle a une seule définition, que les cas partagés éprouvent des deux côtés
- * (tests/cases/recurrences.json, section conflits). Il garde chaque état de chaque journée,
- * par version : ce que la base a contenu, et qu'un écran a le droit d'afficher.
+ * Il est écrit sans rien prendre au moteur — ni sa grille, ni ses plages : ce que le moteur
+ * envoie de travers, il le refuse au lieu de le comprendre comme lui. Seules les règles que des
+ * cas partagés éprouvent contre le vrai serveur viennent de l'écran, sans copie de plus
+ * (tests/cases/recurrences.json, recurrence-rules.json) : les jours où une récurrence tombe
+ * (fallsOn), les rythmes qu'un jour permet (monthlyChoices), deux rythmes égaux (sameRhythm,
+ * que les cas de la fenêtre départagent sur leurs jours et leur semaine sur n), la recherche
+ * d'un créneau pris (firstClash, earliestClash), le refus d'une fin trop tôt (untilRefusal), et
+ * ce qu'un objectif à 0h00 retire — ce qui va encore jusqu'à ce jour (reaches). Ce que la fenêtre enregistre, il le juge à sa façon, mais sur les mêmes cas que le
+ * vrai (tests/front/day/recurrenceDraft.test.ts). Il détache une fois sur son propre stockage,
+ * avec ses fois prévues et sautées : les suites tirées au hasard comparent ce qu'il garde à ce
+ * que l'écran affiche, dont le détachement rejoue les cas du vrai. Il garde chaque état de
+ * chaque journée, par version : ce que la base a contenu, et qu'un écran a le droit d'afficher.
  */
 
 type Stored = { kind: 'work'; ticket: string; comment: string | null } | { kind: 'pause' };
@@ -229,6 +240,8 @@ const RULE_FIELDS = new Set(['weekdays', 'until', 'kind', 'everyWeeks', 'monthWe
 const RHYTHM_KINDS = new Set(['weekly', 'monthly_weekday', 'monthly_date']);
 /** Le dernier jour de la semaine du mois (Rhythm::LAST). */
 const LAST = -1;
+/** Chaque jour de la semaine, travaillé ou non : ce qu'un jour permet ne dépend que de lui. */
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 /** Rhythm::MAX_EVERY_WEEKS. */
 const MAX_EVERY_WEEKS = 4;
 const REPLACED_FIELDS = new Set(['id', 'weekdays', 'until']);
@@ -527,7 +540,7 @@ export class FakeDayServer {
             }
         }
         // Une fois sautée a libéré son créneau, qu'une autre a pu prendre depuis : annuler ne l'y
-        // ramène pas, après aujourd'hui (DayWriter::assertRelinkFree).
+        // ramène pas, après aujourd'hui (ClashGuard::assertReturnFree).
         if (this.relinkTakes(date, changes, ends)) {
             return { status: 'stale', day: this.read(date) };
         }
@@ -1062,7 +1075,7 @@ export class FakeDayServer {
     }
 
     /**
-     * Jamais deux récurrences sur un créneau (DayWriter::assertFree) : celle qu'on crée, qu'on
+     * Jamais deux récurrences sur un créneau (ClashGuard::assertFree) : celle qu'on crée, qu'on
      * coupe ou qu'on prolonge se refuse si une autre y revient un même jour, jugé sur toutes
      * les récurrences telles que le geste les laisse. Le refus lève : write défait le reste.
      */
@@ -1320,8 +1333,8 @@ export class FakeDayServer {
     private hold(day: StoredDay, date: string, planned: ReadonlyMap<number, string>): void {
         const held = new Set<string>(planned.values());
         for (const [quarter, slot] of [...day.quarters]) {
-            const recurrence = slot.recurrence === null ? undefined : this.recurrences.get(slot.recurrence);
-            if (recurrence !== undefined && (recurrence.until === null || recurrence.until >= date)) {
+            const recurrence = reachingRecurrence({ date, recurrences: this.recurrences }, slot.recurrence);
+            if (recurrence !== null) {
                 day.quarters.delete(quarter);
                 held.add(recurrence.id);
             }
@@ -1687,10 +1700,9 @@ export class FakeDayServer {
         const version = this.versionOf(date, day, planned);
         const slots = new Map<number, Slot>();
         for (const [quarter, slot] of day?.quarters ?? []) {
-            const recurrence = slot.recurrence === null ? undefined : this.recurrences.get(slot.recurrence);
             slots.set(
                 quarter,
-                recurrence !== undefined && reaches(recurrence, date)
+                reachingRecurrence({ date, recurrences: this.recurrences }, slot.recurrence) !== null
                     ? slot
                     : { content: slot.content, recurrence: null },
             );
@@ -1989,13 +2001,6 @@ function checkRule(
     return null;
 }
 
-/** RecurrenceRefused::endsBefore, écrit à part pour ne pas reprendre le texte de la fenêtre. */
-function untilRefusal(date: string, today: string): string {
-    const year = date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${date.slice(0, 4)}`;
-
-    return `Choisissez un jour à partir du ${dayLabel(date)}${year}.`;
-}
-
 /** « mardi 24 novembre », « mardi 1er décembre » (RecurrenceRefused::day). */
 function dayLabel(date: string): string {
     const day = Number(date.slice(8, 10));
@@ -2039,30 +2044,12 @@ function rhythmOf(rule: RecurrenceRule): Rhythm {
     }
 }
 
-/** Rhythm::equals. */
-function sameRhythm(a: Rhythm, b: Rhythm): boolean {
-    return (
-        a.kind === b.kind &&
-        a.weekdays.join() === b.weekdays.join() &&
-        a.everyWeeks === b.everyWeeks &&
-        a.monthWeek === b.monthWeek &&
-        a.monthDay === b.monthDay
-    );
-}
-
 /**
- * Rhythm::permittedBy : un rythme mensuel que ce jour permet — son rang, du 1er au 4e, « le
- * dernier » s'il l'est, ou sa date. Un rythme à la semaine n'a pas à tomber ce jour-là.
+ * Rhythm::permittedBy : un rythme à la semaine n'a pas à tomber ce jour-là ; un rythme mensuel
+ * est un de ceux que ce jour permet, que la fenêtre propose, chaque jour de la semaine travaillé.
  */
 function permittedBy(rhythm: Rhythm, date: string): boolean {
-    switch (rhythm.kind) {
-        case 'weekly':
-            return true;
-        case 'monthly_weekday':
-            return rhythm.weekdays.join() === String(isoWeekday(date)) && inMonthWeek(rhythm, date);
-        case 'monthly_date':
-            return dayOfMonth(date) === rhythm.monthDay;
-    }
+    return rhythm.kind === 'weekly' || monthlyChoices(date, EVERY_DAY).some((one) => sameRhythm(one, rhythm));
 }
 
 /**
@@ -2152,56 +2139,6 @@ function sameStored(a: Stored, b: Stored): boolean {
     return a.kind === 'pause' || b.kind === 'pause'
         ? a.kind === b.kind
         : a.ticket === b.ticket && a.comment === b.comment;
-}
-
-/**
- * Elle tombe ce jour-là : entre son premier jour et sa fin, selon son rythme compté depuis son
- * premier jour (Rhythm::fallsOn) — une semaine sur n se compte en semaines du lundi.
- */
-function fallsOn(recurrence: StoredRecurrence, date: string): boolean {
-    const { rhythm, firstDay, until } = recurrence;
-    if (date < firstDay || (until !== null && date > until)) {
-        return false;
-    }
-    switch (rhythm.kind) {
-        case 'weekly':
-            return (
-                rhythm.weekdays.includes(isoWeekday(date)) &&
-                Math.trunc(daysBetween(monday(firstDay), monday(date)) / 7) % rhythm.everyWeeks === 0
-            );
-        case 'monthly_weekday':
-            return rhythm.weekdays.includes(isoWeekday(date)) && inMonthWeek(rhythm, date);
-        case 'monthly_date':
-            return dayOfMonth(date) === rhythm.monthDay;
-    }
-}
-
-/** Le n-ième de ses jours de la semaine dans le mois, ou le dernier : un de plus dans sept jours changerait de mois. */
-function inMonthWeek(rhythm: Rhythm, date: string): boolean {
-    return rhythm.monthWeek === LAST
-        ? shifted(date, 7).slice(5, 7) !== date.slice(5, 7)
-        : Math.ceil(dayOfMonth(date) / 7) === rhythm.monthWeek;
-}
-
-function dayOfMonth(date: string): number {
-    return Number(date.slice(8, 10));
-}
-
-function monday(date: string): string {
-    return shifted(date, 1 - isoWeekday(date));
-}
-
-/** Des jours du calendrier, comptés en heure universelle : ils n'ont pas d'heure. */
-function daysBetween(from: string, to: string): number {
-    const utc = (date: string) =>
-        Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)));
-
-    return Math.round((utc(to) - utc(from)) / 86_400_000);
-}
-
-/** Elle va encore jusqu'à ce jour (Recurrence::reaches) : finie avant lui, ce qu'elle y a posé n'en est plus une fois. */
-function reaches(recurrence: StoredRecurrence, date: string): boolean {
-    return recurrence.until === null || recurrence.until >= date;
 }
 
 /** Les quarts d'heure qu'une récurrence pose ce jour-là, ou aucun si elle n'y tombe pas. */

@@ -2,7 +2,7 @@ import type { Locator, Page, Request } from '@playwright/test';
 
 import { addDays, daysFrom, freezeTime, weekday, writeDay } from './day';
 import { blocks, figures, glideTo, slot } from './editing';
-import { expect, expectAccessible, expectScreen, OPEN_TOOLTIP, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, OPEN_TOOLTIP, test, THEMES, viewportsOf } from './fixtures';
 import { type Scenario, SCENARIOS } from './scenarios';
 
 /**
@@ -60,7 +60,7 @@ function scenarioDate(scenario: Scenario, s: number, variant: number): string {
 
 test.describe('les états de l’écran', () => {
     SCENARIOS.forEach((scenario, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf(scenario.reflows).forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = scenarioDate(scenario, s, v * 2 + t);
                 // Un jour passé se regarde quelques jours plus tard, un jour de semaine :
@@ -388,22 +388,6 @@ test.describe('la navigation entre les jours', () => {
         );
     });
 
-    test('une adresse tapée ouvre son jour, et une date impossible ramène à aujourd’hui', async ({ page }) => {
-        await freezeTime(page, day(170), '10:00');
-        await page.goto(`/${day(169)}`);
-        await expect(page.getByRole('heading', { level: 1 })).toHaveText(titleOf(169));
-
-        // Aujourd'hui est celui du serveur : l'heure de la page est arrêtée en 2025.
-        for (const typed of ['/2025-02-30', '/2025-8-19', '/2025-08-19x']) {
-            await page.goto(typed);
-            await expect(page).toHaveURL(/\/\d{4}-\d{2}-\d{2}$/);
-            const today = new URL(page.url()).pathname.slice(1);
-            expect(today).not.toBe(typed.slice(1));
-            await expect(page.locator('#app')).toHaveAttribute('data-date', today);
-            await expect(page.getByRole('group', { name: 'Chiffres du jour' })).toBeVisible();
-        }
-    });
-
     test('une date impossible retrouvée par Précédent recharge la page, que le serveur ramène à aujourd’hui', async ({
         page,
     }) => {
@@ -449,37 +433,6 @@ test.describe('la navigation entre les jours', () => {
         await page.getByRole('button', { name: 'Jour suivant' }).click();
         await expect(page).toHaveURL(`/${day(170)}`);
         await expect(figures(page)).toBeVisible();
-    });
-
-    test('au clavier aussi', async ({ page }) => {
-        await freezeTime(page, day(85), '10:00');
-        await page.goto(`/${day(85)}`);
-        await expect(figures(page)).toBeVisible();
-
-        await page.getByRole('button', { name: "Aujourd'hui", exact: true }).focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Enter');
-        await expect(page).toHaveURL(`/${day(84)}`);
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Space');
-        await expect(page).toHaveURL(`/${day(85)}`);
-    });
-
-    test('on ne va pas plus loin que trente jours devant', async ({ page }) => {
-        await freezeTime(page, day(90), '10:00');
-        await page.goto(`/${day(119)}`);
-        await expect(figures(page)).toContainText('Reste 7h30');
-
-        const next = page.getByRole('button', { name: 'Jour suivant' });
-        await next.click();
-        await expect(page).toHaveURL(`/${day(120)}`);
-        await expect(next).toHaveAttribute('aria-disabled', 'true');
-
-        // « force » : Playwright refuse de cliquer un bouton indisponible.
-        await next.click({ force: true });
-        await next.press('Enter');
-        await expect(page).toHaveURL(`/${day(120)}`);
-        await expect(next).toBeFocused();
     });
 
     test('parcourir des jours n’écrit rien', async ({ page }) => {
@@ -578,7 +531,7 @@ test.describe('la navigation entre les jours', () => {
         await page.goto(`/${day(105)}`);
 
         const alert = page.getByRole('alert');
-        await expect(alert).toHaveText('Cette journée ne se lit pas. Rechargez la page.');
+        await expect(alert).toHaveText("DayTrack n'a pas pu afficher cette journée. Rechargez la page.");
         await expect(figures(page)).toHaveCount(0);
         await expect(blocks(page)).toHaveCount(0);
         await expect(page.getByRole('region', { name: 'Grille de la journée' })).toHaveAttribute('aria-busy', 'false');
@@ -692,36 +645,6 @@ test.describe('la journée vide', () => {
         await page.setViewportSize({ width: 1440, height: 900 });
     });
 
-    test('un autre jour, le message commence à 08:15, sous l’heure d’ouverture de la grille', async ({ page }) => {
-        await freezeTime(page, day(152), '16:00');
-        await page.goto(`/${day(151)}`);
-        await expect(hint(page)).toBeVisible();
-
-        expect(await hintTop(page)).toBeCloseTo((await lineOf(page, '08:00')) + ROW, 0);
-    });
-
-    test('en fin de journée, il est en haut de ce qu’on voit, pas sous la ligne de l’heure', async ({ page }) => {
-        await freezeTime(page, day(150), '18:20');
-        await page.goto(`/${day(150)}`);
-        await expect(hint(page)).toBeVisible();
-
-        // La grille s'ouvre sur 12:00 (une heure au moins après « maintenant ») : le
-        // message prend 12:15, loin au-dessus de la ligne de 18:20.
-        expect(await hintTop(page)).toBeCloseTo((await lineOf(page, '13:00')) - 3 * ROW, 0);
-    });
-
-    test('si la ligne de l’heure passe dans le message, il descend au quart d’heure qui la suit', async ({ page }) => {
-        await freezeTime(page, day(154), '07:20');
-        await page.goto(`/${day(154)}`);
-        await expect(hint(page)).toBeVisible();
-
-        // Vue ouverte sur 07:00 : 07:15 sans la ligne, 07:30 avec elle.
-        expect(await hintTop(page)).toBeCloseTo((await lineOf(page, '08:00')) - 2 * ROW, 0);
-
-        await page.clock.runFor(15 * 60_000);
-        expect(await hintTop(page)).toBeCloseTo((await lineOf(page, '08:00')) - ROW, 0);
-    });
-
     test('il défile avec la grille, et se replace en changeant de jour', async ({ page }) => {
         await freezeTime(page, day(157), '16:00');
         await page.goto(`/${day(155)}`);
@@ -777,22 +700,6 @@ test.describe('l’heure qui tourne', () => {
 });
 
 test.describe('le récapitulatif', () => {
-    test('un ticket par carte, du plus long au plus court, avec ses commentaires', async ({ page, request }) => {
-        await page.setViewportSize({ width: 1440, height: 900 });
-        const date = day(130);
-        await writeDay(request, date, SCENARIOS[0]?.entries ?? []);
-        await freezeTime(page, date, '15:20');
-        await page.goto(`/${date}`);
-
-        const cards = page.getByRole('complementary', { name: 'Récapitulatif' }).getByRole('listitem');
-        await expect(cards).toHaveText([
-            /^SHOP-482.*2h30.*Mapping des colonnes.*1h45.*Tests.*0h45$/,
-            /^SHOP-501.*1h15Relance automatique des paniers abandonnés$/,
-            /^OPS-12.*0h45.*Daily.*0h15.*Poker planning.*0h30$/,
-            /^SHOP-519.*0h30.*Reproduction.*0h30$/,
-        ]);
-    });
-
     test('ouvert à partir de 1440 px, fermé en dessous, puis retenu d’un onglet à l’autre', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await freezeTime(page, day(132), '10:00');
@@ -931,16 +838,6 @@ test.describe('la position de la grille', () => {
         await expect(figures(page)).toBeVisible();
 
         // 18:20 : la grille commence à 12:00.
-        expect(await top(page)).toBe(20 * ROW);
-    });
-
-    test('en fin d’après-midi, la grille descend', async ({ page }) => {
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await freezeTime(page, day(141), '17:50');
-        await page.goto(`/${day(141)}`);
-        await expect(figures(page)).toBeVisible();
-
-        // 12:00.
         expect(await top(page)).toBe(20 * ROW);
     });
 

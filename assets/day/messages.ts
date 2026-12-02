@@ -120,6 +120,7 @@ export function refusalMessage(outcome: Outcome, rewinding: 'undo' | 'redo' | nu
         case 'unchanged':
         case 'nothing':
         case 'abandoned':
+        case 'asks':
             return null;
     }
 }
@@ -152,6 +153,7 @@ export function windowRefusal(outcome: Outcome): string | null {
         case 'invalid':
         case 'saved':
         case 'unchanged':
+        case 'asks':
             return null;
     }
 }
@@ -176,10 +178,9 @@ export function rangeLabel(start: number, end: number): string {
  * @param quarters les quarts d'heure que la fenêtre modifie, dans l'ordre
  */
 export function windowSubtitle(day: string, quarters: readonly number[]): string {
-    const first = quarters.at(0) ?? Quarter.FIRST;
-    const last = quarters.at(-1) ?? Quarter.FIRST;
-    if (last - first === (quarters.length - 1) * Quarter.MINUTES) {
-        return `${day} ${rangeLabel(first, last + Quarter.MINUTES)}`;
+    const span = Quarter.span(quarters);
+    if (span !== null) {
+        return `${day} ${rangeLabel(span.start, span.end)}`;
     }
 
     return `${day}, ${selectionSummary(selectQuarters(quarters))}`;

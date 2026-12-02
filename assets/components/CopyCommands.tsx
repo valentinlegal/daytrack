@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 
 import { Button } from './Button';
 import { CheckIcon, CopyIcon } from './icons';
+import { Popover } from './Popover';
+import { tokenPixels } from './tokenPixels';
 
+/** Combien de temps « copié » reste affiché après la dernière copie. */
 const COPIED_DURATION = 2000;
 const LAYER = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-2';
 
-export type CopyState = 'none' | 'copied' | 'refused';
+/** La dernière copie, et ce qu'en a dit le navigateur ; null avant, ou une fois « copié » effacé. */
+type Copy = { readonly state: 'copied' | 'refused'; readonly text: string } | null;
 
 /** Ce que le bouton copie, dit à l'écran : son libellé, sa confirmation, et le refus du navigateur. */
 export interface CopyWording {
@@ -29,17 +33,13 @@ export const LINES: CopyWording = {
 };
 
 /**
- * Copier des commandes : « copiées » s'efface tout seul, deux secondes après la dernière
- * copie. Recopier pendant qu'il s'affiche relance les deux secondes. La minuterie se
- * relance dans la copie elle-même : laissée à un effet, l'ancienne pouvait s'éteindre
- * entre la copie et sa relance, et effacer « copiées » aussitôt.
+ * Copier un texte : « copié » s'efface tout seul, deux secondes après la dernière copie.
+ * Recopier pendant qu'il s'affiche, le même texte ou un autre, relance les deux secondes.
+ * La minuterie se relance dans la copie elle-même : un effet ne repartirait pas pour le
+ * même texte, et l'ancienne minuterie pourrait s'éteindre entre la copie et sa relance.
  */
-export function useCopyCommands(commands: string): {
-    copy: CopyState;
-    run: () => void;
-    reset: () => void;
-} {
-    const [copy, setCopy] = useState<CopyState>('none');
+export function useCopy(): { copy: Copy; run: (text: string) => void; reset: () => void } {
+    const [copy, setCopy] = useState<Copy>(null);
     const timerRef = useRef<number | undefined>(undefined);
 
     useEffect(() => {
@@ -52,64 +52,138 @@ export function useCopyCommands(commands: string): {
 
     return {
         copy,
-        run: () => {
-            void copyToClipboard(commands).then((state) => {
+        run: (text) => {
+            void copyToClipboard(text).then((state) => {
                 window.clearTimeout(timerRef.current);
-                setCopy(state);
+                setCopy({ state, text });
                 if (state === 'copied') {
                     timerRef.current = window.setTimeout(() => {
-                        setCopy('none');
+                        setCopy(null);
                     }, COPIED_DURATION);
                 }
             });
         },
         reset: () => {
             window.clearTimeout(timerRef.current);
-            setCopy('none');
+            setCopy(null);
         },
     };
 }
 
-export function CopyCommandsButton({
-    copy,
-    onCopy,
-    wording = COMMANDS,
-}: {
-    copy: CopyState;
-    onCopy: () => void;
-    wording?: CopyWording;
-}) {
+/**
+ * Ce que dit la copie : une seule région, là dès l'ouverture, c'est ce qui se dit quand
+ * elle change. Le refus s'y lit aussi à l'écran ; la confirmation, au lecteur d'écran.
+ */
+export function CopyStatus({ copy, wording }: { copy: Copy; wording: Pick<CopyWording, 'copied' | 'refused'> }) {
     return (
-        <Button size="sm" variant="primary" onClick={onCopy}>
-            {/* Les deux contenus occupent la même place, chacun centré : le bouton ne
-                bouge pas sous le pointeur, et la coche reste contre son texte. */}
-            <span className="grid">
-                <span className={`${LAYER} ${copy === 'copied' ? 'invisible' : ''}`}>
-                    <CopyIcon />
-                    {wording.copy}
-                </span>
-                <span className={`${LAYER} ${copy === 'copied' ? '' : 'invisible'}`}>
-                    <CheckIcon onPrimary />
-                    {wording.copied}
-                </span>
-            </span>
-        </Button>
-    );
-}
-
-/** Une seule région, là dès l'ouverture : c'est ce qui se dit quand elle change. */
-export function CopyCommandsStatus({ copy, wording = COMMANDS }: { copy: CopyState; wording?: CopyWording }) {
-    return (
-        <p aria-live="polite" className={copy === 'refused' ? 'text-sm text-inc' : 'sr-only'}>
-            {copy === 'copied' ? wording.copied : copy === 'refused' ? wording.refused : ''}
+        <p role="status" aria-live="polite" className={copy?.state === 'refused' ? 'text-sm text-inc' : 'sr-only'}>
+            {copy === null ? '' : wording[copy.state]}
         </p>
     );
 }
 
+/**
+ * La fenêtre des commandes à lancer sur la machine qui héberge DayTrack : ce qui les
+ * explique, les commandes, à sélectionner aussi à la main, puis ce qui vient après.
+ * « Plus tard » ferme ; « Copier les commandes » copie sans fermer.
+ */
+export function CopyCommandsWindow({
+    open,
+    anchor,
+    side,
+    align,
+    overRecap = false,
+    title,
+    commands,
+    wording = COMMANDS,
+    wrap = false,
+    intro,
+    children,
+    onClose,
+}: {
+    open: boolean;
+    anchor: RefObject<HTMLButtonElement | null>;
+    side: 'top' | 'bottom';
+    align: 'start' | 'end';
+    overRecap?: boolean;
+    title: string;
+    commands: string;
+    wording?: CopyWording;
+    /** Les commandes vont à la ligne n'importe où : une adresse ne tient pas sur une ligne. */
+    wrap?: boolean;
+    intro: ReactNode;
+    children?: ReactNode;
+    onClose: () => void;
+}) {
+    const { copy, run, reset } = useCopy();
+    const laterRef = useRef<HTMLButtonElement>(null);
+    const copied = copy?.state === 'copied';
+
+    const close = () => {
+        reset();
+        onClose();
+    };
+
+    return (
+        <Popover
+            open={open}
+            anchor={anchor}
+            side={side}
+            align={align}
+            overRecap={overRecap}
+            sideOffset={tokenPixels('--s-2')}
+            width="pop-md"
+            title={title}
+            onCancel={close}
+            onOutside={close}
+            initialFocus={laterRef}
+            returnFocus={() => anchor.current?.focus()}
+            footerEnd={
+                <>
+                    <Button ref={laterRef} size="sm" onClick={close}>
+                        Plus tard
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                            run(commands);
+                        }}
+                    >
+                        {/* Les deux contenus occupent la même place, chacun centré : le bouton ne
+                            bouge pas sous le pointeur, et la coche reste contre son texte. */}
+                        <span className="grid">
+                            <span className={`${LAYER} ${copied ? 'invisible' : ''}`}>
+                                <CopyIcon />
+                                {wording.copy}
+                            </span>
+                            <span className={`${LAYER} ${copied ? '' : 'invisible'}`}>
+                                <CheckIcon onPrimary />
+                                {wording.copied}
+                            </span>
+                        </span>
+                    </Button>
+                </>
+            }
+        >
+            {intro}
+            <pre
+                className={`rounded-2 border border-line bg-bg-sel p-3 font-mono text-sm text-ink select-all ${
+                    wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre'
+                }`}
+            >
+                {commands}
+            </pre>
+            <CopyStatus copy={copy} wording={wording} />
+            {children}
+        </Popover>
+    );
+}
+
 /** Un navigateur peut refuser, et ne propose rien hors HTTPS : le texte reste là, à sélectionner. */
-async function copyToClipboard(commands: string): Promise<CopyState> {
+async function copyToClipboard(text: string): Promise<'copied' | 'refused'> {
     try {
-        await navigator.clipboard.writeText(commands);
+        await navigator.clipboard.writeText(text);
 
         return 'copied';
     } catch {

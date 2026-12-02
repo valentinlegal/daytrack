@@ -20,6 +20,9 @@ final class EntryText
 
     public const string TICKET_PATTERN = '/^'.self::TICKET_SHAPE.'$/D';
 
+    /** Ce qu'une ligne ne contient pas : un saut de ligne, une tabulation, tout caractère de contrôle. */
+    private const string BREAKS = '\p{Cc}\p{Zl}\p{Zp}';
+
     /** Comme dans Jira, où « shop-482 » mène au ticket SHOP-482. */
     public static function ticket(?string $ticket): ?string
     {
@@ -35,6 +38,16 @@ final class EntryText
     public static function line(?string $text): ?string
     {
         return self::trimmed(null === $text ? null : preg_replace('/\p{Zs}+/u', ' ', $text) ?? $text);
+    }
+
+    /**
+     * Un texte que DayTrack n'a pas saisi — un commentaire écrit dans Jira, une saisie de
+     * la v1 — ramené sur une ligne, comme la saisie l'exige (lineConstraints()) : un saut
+     * de ligne devient une espace, rien ne se perd.
+     */
+    public static function oneLine(?string $text): ?string
+    {
+        return self::line(null === $text ? null : preg_replace('/['.self::BREAKS.']+/u', ' ', $text) ?? $text);
     }
 
     /**
@@ -62,7 +75,7 @@ final class EntryText
     {
         return [
             new Assert\Length(max: $max, maxMessage: self::fitsIn($subject, $max)),
-            new Assert\Regex(pattern: '/^[^\p{Cc}\p{Zl}\p{Zp}]*$/uD', message: $subject.' tient sur une ligne.'),
+            new Assert\Regex(pattern: '/^[^'.self::BREAKS.']*$/uD', message: $subject.' tient sur une ligne.'),
         ];
     }
 

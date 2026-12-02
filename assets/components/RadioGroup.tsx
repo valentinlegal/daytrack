@@ -1,6 +1,6 @@
 import { forwardRef, type KeyboardEvent, useId, useState } from 'react';
 
-export interface RadioOption {
+interface RadioOption {
     readonly value: string;
     readonly label: string;
 }

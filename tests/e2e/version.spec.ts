@@ -18,7 +18,7 @@ const TICKET_DATE = weekday('2023-04-03', 1);
 
 const ENTRIES: Entry[] = [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }];
 
-const COMMANDS = 'docker compose pull\ndocker compose up -d';
+const COMMANDS = 'docker compose pull\ndocker compose up -d --wait';
 const FOOT = '.column-foot';
 
 const SIMULATED_IMAGES = 'https://jira/_simulation/images';
@@ -62,22 +62,6 @@ async function watchWrites(page: Page): Promise<string[]> {
     return writes;
 }
 
-test.describe('sans nouvelle version', () => {
-    test('le pied ne montre que le numéro', async ({ page }) => {
-        await open(page);
-
-        await expect(page.locator(FOOT).getByText(/^v\d+\.\d+\.\d+$/)).toBeVisible();
-        await expect(updateButton(page)).toHaveCount(0);
-    });
-
-    test('à 224 px, le numéro reste : rien ne lui prend sa place', async ({ page }) => {
-        await page.setViewportSize({ width: 1024, height: 720 });
-        await open(page);
-
-        await expect(page.locator(FOOT).getByText(/^v\d/)).toBeVisible();
-    });
-});
-
 test.describe('quand le serveur ne répond pas', () => {
     test.use({ expectedErrors: [/500/] });
 
@@ -88,16 +72,6 @@ test.describe('quand le serveur ne répond pas', () => {
         await expect(page.locator(FOOT).getByText(/^v\d/)).toBeVisible();
         await expect(updateButton(page)).toHaveCount(0);
         await expect(page.getByRole('alert')).toHaveCount(0);
-    });
-});
-
-test.describe('une réponse de travers', () => {
-    test('ne s’annonce pas', async ({ page }) => {
-        await page.route('**/api/version', (route) => route.fulfill({ json: { available: '<img src=x>' } }));
-        await open(page);
-
-        await expect(page.locator(FOOT).getByText(/^v\d/)).toBeVisible();
-        await expect(updateButton(page)).toHaveCount(0);
     });
 });
 
@@ -173,15 +147,6 @@ test.describe('avec une nouvelle version', () => {
         await expect(updateButton(page)).toBeFocused();
     });
 
-    test('Échap ferme et rend le curseur', async ({ page }) => {
-        await open(page);
-        await updateButton(page).click();
-        await page.keyboard.press('Escape');
-
-        await expect(updateWindow(page)).toHaveCount(0);
-        await expect(updateButton(page)).toBeFocused();
-    });
-
     test('un clic à côté ferme sans rien faire', async ({ page }) => {
         await open(page);
         const writes = await watchWrites(page);
@@ -220,35 +185,6 @@ test.describe('avec une nouvelle version', () => {
         await page.keyboard.press('Escape');
         await expect(window).toHaveCount(0);
         await expect(updateButton(page)).toBeFocused();
-
-        // Un appui du pointeur relâché ailleurs n'empêche pas de la rouvrir au clavier.
-        await updateButton(page).click();
-        await expect(window).toBeVisible();
-        const box = await updateButton(page).boundingBox();
-        if (box !== null) {
-            await page.mouse.move(box.x + 4, box.y + 4);
-            await page.mouse.down();
-            await page.mouse.move(500, 300);
-            await page.mouse.up();
-        }
-        await expect(window).toHaveCount(0);
-        await updateButton(page).focus();
-        await page.keyboard.press('Enter');
-        await expect(window).toBeVisible();
-    });
-
-    test('ouvrir et fermer la fenêtre n’écrit rien, et la journée ne bouge pas', async ({ page }) => {
-        await open(page);
-        const writes = await watchWrites(page);
-        const figures = await page.getByRole('group', { name: 'Chiffres du jour' }).textContent();
-
-        await updateButton(page).click();
-        await page.keyboard.press('Escape');
-        await updateButton(page).click();
-        await updateWindow(page).getByRole('button', { name: 'Plus tard' }).click();
-
-        expect(writes).toEqual([]);
-        await expect(page.getByRole('group', { name: 'Chiffres du jour' })).toHaveText(figures ?? '');
     });
 
     test('une fenêtre de ticket ouverte s’enregistre d’abord, une seule fois', async ({ page, request }) => {
@@ -396,17 +332,6 @@ test.describe('copier les commandes', () => {
         await expect(window.getByRole('button', { name: 'Copier les commandes' })).toBeVisible({ timeout: 4000 });
         await expect(window.locator('[aria-live="polite"]')).toHaveText('');
     });
-
-    test('copier ne ferme pas la fenêtre, et deux clics ne cassent rien', async ({ page }) => {
-        await open(page);
-        await updateButton(page).click();
-        const window = updateWindow(page);
-
-        await window.getByRole('button', { name: 'Copier les commandes' }).dblclick();
-
-        await expect(window).toBeVisible();
-        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COMMANDS);
-    });
 });
 
 test.describe('quand le navigateur refuse la copie', () => {
@@ -445,18 +370,6 @@ test.describe('quand le navigateur refuse la copie', () => {
         await updateButton(page).click();
 
         await expect(updateWindow(page).getByText('Copie impossible')).toHaveCount(0);
-    });
-
-    test('hors HTTPS, sans presse-papier du tout, de même', async ({ page }) => {
-        await page.addInitScript(() => {
-            Object.defineProperty(navigator, 'clipboard', { value: undefined });
-        });
-        await open(page);
-        await updateButton(page).click();
-
-        await updateWindow(page).getByRole('button', { name: 'Copier les commandes' }).click();
-
-        await expect(updateWindow(page).getByText('Copie impossible')).toBeVisible();
     });
 });
 

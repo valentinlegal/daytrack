@@ -17,7 +17,8 @@ use Symfony\Component\Validator\Validation;
  * avant de comparer un geste à la journée, sinon le même geste partirait deux fois.
  *
  * Et le commentaire envoyé se relit dans Jira tel qu'il est parti : la relecture de
- * l'envoi les compare à l'identique, et un écart dirait « Écart » à chaque envoi.
+ * l'envoi les compare à l'identique, et un écart finirait en « Envoi partiel » à
+ * chaque envoi.
  */
 final class SlotTextTest extends TestCase
 {
@@ -40,6 +41,18 @@ final class SlotTextTest extends TestCase
         if (!$refused) {
             self::assertSame($input->comment, JiraWorklog::textOf(JiraWorklog::documentOf($input->comment)), 'Relu dans Jira, le commentaire est celui qui est parti.');
         }
+    }
+
+    /**
+     * La relecture, comme la reprise de la v1, ramène un texte à une ligne par la règle
+     * même dont la saisie refuse le reste (EntryText::oneLine()).
+     */
+    #[DataProvider('comments')]
+    public function testUnCommentaireEcritDansJiraSeRelitSurUneLigneQueLaSaisieAccepte(?string $comment): void
+    {
+        $read = JiraWorklog::textOf(JiraWorklog::documentOf($comment));
+
+        self::assertCount(0, Validation::createValidator()->validate($read, EntryText::lineConstraints(Slot::COMMENT_MAX, 'Le commentaire')));
     }
 
     public function testUnCommentaireSurPlusieursLignesDansJiraSeLitSurUneSeule(): void
@@ -71,6 +84,16 @@ final class SlotTextTest extends TestCase
             $expected = self::arrayAt($case, 'expected');
 
             yield self::stringAt($case, 'name') => [$ticket, $comment, $expected];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{?string}>
+     */
+    public static function comments(): iterable
+    {
+        foreach (self::cases() as $name => [, $comment]) {
+            yield $name => [$comment];
         }
     }
 }

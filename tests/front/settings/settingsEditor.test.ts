@@ -181,6 +181,34 @@ describe("l'éditeur des réglages", () => {
         await expect(editor.settled()).resolves.toBeUndefined();
     });
 
+    it('dit tout enregistré une fois arrivé ce qui partait encore, comme le veut Ctrl/⌘+S', async () => {
+        // Given
+        const { editor, server } = await loaded();
+        editor.setHabitualObjective(480);
+
+        // When
+        const saved = editor.saved();
+        await server.answer();
+
+        // Then
+        await expect(saved).resolves.toBe(true);
+    });
+
+    it('ne dit pas tout enregistré quand ce qui partait n’a pas abouti, que son contrôle dit', async () => {
+        // Given
+        const { editor, server } = await loaded();
+        server.next = 'fail';
+        editor.setWorkingDay(6, true);
+
+        // When
+        const saved = editor.saved();
+        await server.answer();
+
+        // Then
+        await expect(saved).resolves.toBe(false);
+        expect(editor.current().errors).toEqual({ days: UNSAVED });
+    });
+
     it('dit quand les réglages ne se lisent pas', async () => {
         const server = new FakeServer();
         server.read = () => Promise.reject(new Error('réseau'));

@@ -39,6 +39,20 @@ enum ApiError: string
         };
     }
 
+    /** Le statut de la réponse qui le dit. */
+    public function status(): int
+    {
+        return match ($this) {
+            self::BadRequest => Response::HTTP_BAD_REQUEST,
+            self::NotFound => Response::HTTP_NOT_FOUND,
+            self::MethodNotAllowed => Response::HTTP_METHOD_NOT_ALLOWED,
+            self::UnsupportedMediaType => Response::HTTP_UNSUPPORTED_MEDIA_TYPE,
+            self::Invalid => Response::HTTP_UNPROCESSABLE_ENTITY,
+            self::CrossOrigin => Response::HTTP_FORBIDDEN,
+            self::Stale, self::Sending, self::Nothing, self::Unlinked => Response::HTTP_CONFLICT,
+        };
+    }
+
     /**
      * Le début de la réponse qui le dit.
      *

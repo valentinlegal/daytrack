@@ -1,0 +1,113 @@
+{
+  "about": "Les règles des récurrences que la fenêtre prévoit et que le serveur décide. Le serveur et le navigateur rejouent ces mêmes cas : un écart entre eux ferait proposer ce que le serveur refuse, ou annoncer ce qui n'arrivera pas. « permitted » : les rythmes mensuels qu'un jour permet, dans l'ordre où la fenêtre les propose, selon les jours travaillés et le rythme de la récurrence remplacée (« kept ») (tests/Recurrence/RhythmTest.php, tests/front/grid/recurrence.test.ts). « monthDays » : le jour où un rythme tombe dans un mois, ou null (mêmes fichiers). « window » : ce que la fenêtre enregistre un jour donné (« date »), aujourd'hui étant « today » — une récurrence créée, ou celle du bloc (« linked »), chaque semaine, changée en ses jours, sa semaine sur n (« everyWeeks ») et sa fin : le premier jour que « Jusqu'au » accepte (« minimum »), puis le refus d'une fin plus tôt (« refusal ») ou le premier jour de ce qui s'enregistre (« firstDay ») ; le bloc est le Daily, de 09:15 à 09:30, posé le premier jour de « linked » (tests/Api/RecurrenceApiTest.php, tests/front/day/recurrenceDraft.test.ts). « detach » : un geste (« changes ») qui prend un quart d'heure à une récurrence détache sa fois entière (tests/Entity/DayTest.php, tests/front/grid/recurrence.test.ts). « dayOff » : un objectif à 0h00 retire les blocs posés par une récurrence qui va encore jusqu'à ce jour ; « until » donne la fin de celles qui en ont une (mêmes fichiers, et tests/front/day/dayClosure.test.ts). Une plage : début, fin, « work » ou « pause », ticket, commentaire, et en sixième la récurrence qui l'a posée ; dans « changes », début et fin seuls l'effacent.",
+  "permitted": [
+    { "name": "le 1er vendredi : son rang, puis sa date", "date": "2026-10-02", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 1, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 2 }] },
+    { "name": "le 3e vendredi", "date": "2026-10-16", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 3, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 16 }] },
+    { "name": "un 4e qui n'est pas le dernier : le mois en a cinq", "date": "2026-10-23", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 4, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 23 }] },
+    { "name": "un 4e qui est le dernier : trois choix", "date": "2026-11-27", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 4, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 27 },
+      { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }] },
+    { "name": "un 5e n'existe pas tous les mois : sa date, et le dernier", "date": "2026-10-30", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 30 }, { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }] },
+    { "name": "le 31, 5e et dernier jeudi", "date": "2026-12-31", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 31 }, { "kind": "monthly_weekday", "weekdays": [4], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }] },
+    { "name": "le premier jour du mois, 1er lundi", "date": "2027-02-01", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [1], "everyWeeks": 1, "monthWeek": 1, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 1 }] },
+    { "name": "le 29 février d'une année bissextile, 5e mardi", "date": "2028-02-29", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 29 }, { "kind": "monthly_weekday", "weekdays": [2], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }] },
+    { "name": "un samedi non travaillé n'a que sa date : un rang y tomberait toujours un jour non travaillé", "date": "2026-10-10", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 10 }] },
+    { "name": "un samedi travaillé a son rang", "date": "2026-10-10", "workingDays": [1, 2, 3, 4, 5, 6], "kept": null, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [6], "everyWeeks": 1, "monthWeek": 2, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 10 }] },
+    { "name": "le dernier dimanche, non travaillé : sa date seulement", "date": "2027-01-31", "workingDays": [1, 2, 3, 4, 5], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 31 }] },
+    { "name": "le dernier dimanche, travaillé : sa date, et le dernier", "date": "2027-01-31", "workingDays": [1, 2, 3, 4, 5, 6, 7], "kept": null, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 31 }, { "kind": "monthly_weekday", "weekdays": [7], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }] },
+    { "name": "un samedi décoché depuis garde le rang qu'avait sa récurrence", "date": "2026-10-10", "workingDays": [1, 2, 3, 4, 5],
+      "kept": { "kind": "monthly_weekday", "weekdays": [6], "everyWeeks": 1, "monthWeek": 2, "monthDay": null }, "rhythms": [
+      { "kind": "monthly_weekday", "weekdays": [6], "everyWeeks": 1, "monthWeek": 2, "monthDay": null }, { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 10 }] },
+    { "name": "une date gardée ne donne pas de rang un jour non travaillé", "date": "2026-10-10", "workingDays": [1, 2, 3, 4, 5],
+      "kept": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 10 }, "rhythms": [
+      { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 10 }] }
+  ],
+  "monthDays": [
+    { "name": "le 3e vendredi", "rhythm": { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 3, "monthDay": null }, "month": "2026-10", "day": "2026-10-16" },
+    { "name": "le 4e vendredi d'un mois qui en a cinq", "rhythm": { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": 4, "monthDay": null }, "month": "2026-10", "day": "2026-10-23" },
+    { "name": "le 4e jeudi en décembre", "rhythm": { "kind": "monthly_weekday", "weekdays": [4], "everyWeeks": 1, "monthWeek": 4, "monthDay": null }, "month": "2026-12", "day": "2026-12-24" },
+    { "name": "le 4e jeudi d'un mois qui commence un jeudi", "rhythm": { "kind": "monthly_weekday", "weekdays": [4], "everyWeeks": 1, "monthWeek": 4, "monthDay": null }, "month": "2027-04", "day": "2027-04-22" },
+    { "name": "le 1er lundi, le premier jour du mois", "rhythm": { "kind": "monthly_weekday", "weekdays": [1], "everyWeeks": 1, "monthWeek": 1, "monthDay": null }, "month": "2027-02", "day": "2027-02-01" },
+    { "name": "le 1er lundi, le lendemain d'un premier dimanche", "rhythm": { "kind": "monthly_weekday", "weekdays": [1], "everyWeeks": 1, "monthWeek": 1, "monthDay": null }, "month": "2026-11", "day": "2026-11-02" },
+    { "name": "le dernier vendredi d'un mois de cinq vendredis", "rhythm": { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }, "month": "2027-01", "day": "2027-01-29" },
+    { "name": "le dernier vendredi d'un mois de quatre", "rhythm": { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }, "month": "2026-11", "day": "2026-11-27" },
+    { "name": "le dernier vendredi, le dernier jour du mois", "rhythm": { "kind": "monthly_weekday", "weekdays": [5], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }, "month": "2026-07", "day": "2026-07-31" },
+    { "name": "le dernier dimanche de février", "rhythm": { "kind": "monthly_weekday", "weekdays": [7], "everyWeeks": 1, "monthWeek": -1, "monthDay": null }, "month": "2026-02", "day": "2026-02-22" },
+    { "name": "le 31 d'un mois de 31", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 31 }, "month": "2026-10", "day": "2026-10-31" },
+    { "name": "le 31 d'un mois de 30", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 31 }, "month": "2026-11", "day": null },
+    { "name": "le 1er du mois", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 1 }, "month": "2027-01", "day": "2027-01-01" },
+    { "name": "le 30 février", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 30 }, "month": "2028-02", "day": null },
+    { "name": "le 29 février d'une année bissextile", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 29 }, "month": "2028-02", "day": "2028-02-29" },
+    { "name": "le 29 février d'une année qui ne l'est pas", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 29 }, "month": "2027-02", "day": null },
+    { "name": "le 29 février d'une année séculaire qui ne l'est pas", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 29 }, "month": "2100-02", "day": null },
+    { "name": "le 29 février d'une année séculaire qui l'est", "rhythm": { "kind": "monthly_date", "weekdays": [], "everyWeeks": 1, "monthWeek": null, "monthDay": 29 }, "month": "2000-02", "day": "2000-02-29" },
+    { "name": "une semaine n'a pas de jour du mois", "rhythm": { "kind": "weekly", "weekdays": [5], "everyWeeks": 1, "monthWeek": null, "monthDay": null }, "month": "2026-10", "day": null }
+  ],
+  "window": [
+    { "name": "créée aujourd'hui, elle ne finit pas la veille", "today": "2026-10-06", "date": "2026-10-06", "linked": null, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-05", "minimum": "2026-10-06", "refusal": "Choisissez un jour à partir du mardi 6 octobre." },
+    { "name": "créée aujourd'hui, elle peut finir le jour même", "today": "2026-10-06", "date": "2026-10-06", "linked": null, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-06", "minimum": "2026-10-06", "firstDay": "2026-10-06" },
+    { "name": "créée un jour passé, elle ne finit pas avant lui", "today": "2026-10-06", "date": "2026-10-01", "linked": null, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-09-30", "minimum": "2026-10-01", "refusal": "Choisissez un jour à partir du jeudi 1er octobre." },
+    { "name": "créée un jour passé, elle en part", "today": "2026-10-06", "date": "2026-10-01", "linked": null, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-01", "minimum": "2026-10-01", "firstDay": "2026-10-01" },
+    { "name": "un jour d'une autre année que celle d'aujourd'hui dit la sienne", "today": "2026-12-28", "date": "2027-01-05", "linked": null, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2027-01-04", "minimum": "2027-01-05", "refusal": "Choisissez un jour à partir du mardi 5 janvier 2027." },
+    { "name": "d'un jour passé, sa fin seule va jusqu'à aujourd'hui au moins", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-07", "minimum": "2026-10-08", "refusal": "Choisissez un jour à partir du jeudi 8 octobre." },
+    { "name": "d'un jour passé, sa fin seule changée, elle garde son premier jour", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-08", "minimum": "2026-10-08", "firstDay": "2026-10-06" },
+    { "name": "d'un jour passé, un rythme changé ne finit pas avant demain", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2], "everyWeeks": 1, "until": "2026-10-08", "minimum": "2026-10-09", "refusal": "Choisissez un jour à partir du vendredi 9 octobre." },
+    { "name": "d'un jour passé, un rythme changé part de demain", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2], "everyWeeks": 1, "until": "2026-10-09", "minimum": "2026-10-09", "firstDay": "2026-10-09" },
+    { "name": "d'un jour passé, une semaine sur deux aux mêmes jours est un rythme changé, qui part de demain", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 2, "until": "2026-10-09", "minimum": "2026-10-09", "firstDay": "2026-10-09" },
+    { "name": "d'un jour passé, rien de changé : sa fin d'avant reste la sienne, même passée", "today": "2026-10-08", "date": "2026-10-06", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": "2026-10-07" }, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-07", "minimum": "2026-10-06", "firstDay": "2026-10-06" },
+    { "name": "d'un jour à venir, un rythme changé ne finit pas avant le jour du bloc", "today": "2026-10-08", "date": "2026-10-12", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1], "everyWeeks": 1, "until": "2026-10-09", "minimum": "2026-10-12", "refusal": "Choisissez un jour à partir du lundi 12 octobre." },
+    { "name": "d'un jour à venir, un rythme changé part du jour du bloc", "today": "2026-10-08", "date": "2026-10-12", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1], "everyWeeks": 1, "until": "2026-10-12", "minimum": "2026-10-12", "firstDay": "2026-10-12" },
+    { "name": "d'un jour à venir, sa fin seule changée, elle garde son premier jour", "today": "2026-10-08", "date": "2026-10-12", "linked": { "weekdays": [1, 2, 3, 4, 5], "firstDay": "2026-10-06", "until": null }, "weekdays": [1, 2, 3, 4, 5], "everyWeeks": 1, "until": "2026-10-12", "minimum": "2026-10-12", "firstDay": "2026-10-06" }
+  ],
+  "detach": [
+    { "name": "un geste qui ne prend rien à une récurrence ne détache rien",
+      "slots": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "10:00", "work", "OPS-12", "Daily"], ["10:00", "10:15", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "changes": [["11:00", "11:15", "pause", null, null], ["09:30", "09:45", "pause", null, null]],
+      "blocks": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "09:45", "pause", null, null], ["09:45", "10:00", "work", "OPS-12", "Daily"], ["10:00", "10:15", "work", "OPS-12", "Daily", "a"], ["11:00", "11:15", "pause", null, null], ["12:30", "13:30", "pause", null, null, "b"]] },
+    { "name": "effacer un quart d'heure détache la fois entière, ses morceaux compris",
+      "slots": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "10:00", "work", "OPS-12", "Daily"], ["10:00", "10:15", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "changes": [["09:15", "09:30"]],
+      "blocks": [["09:00", "09:15", "work", "OPS-12", "Daily"], ["09:30", "10:15", "work", "OPS-12", "Daily"], ["12:30", "13:30", "pause", null, null, "b"]] },
+    { "name": "le même contenu posé à la main détache aussi, et laisse l'autre récurrence",
+      "slots": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "changes": [["12:30", "12:45", "pause", null, null]],
+      "blocks": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null]] },
+    { "name": "rendre un quart d'heure à sa récurrence ne détache rien",
+      "slots": [["09:15", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "09:45", "work", "OPS-12", "Daily"]],
+      "changes": [["09:00", "09:15", "work", "OPS-12", "Daily", "a"]],
+      "blocks": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "09:45", "work", "OPS-12", "Daily"]] },
+    { "name": "un quart d'heure qui quitte une récurrence pour une autre détache la première",
+      "slots": [["12:30", "13:30", "pause", null, null, "b"]],
+      "changes": [["12:30", "12:45", "pause", null, null, "c"]],
+      "blocks": [["12:30", "12:45", "pause", null, null, "c"], ["12:45", "13:30", "pause", null, null]] },
+    { "name": "un geste qui touche deux récurrences les détache toutes deux",
+      "slots": [["09:00", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "10:00", "work", "OPS-12", "Daily"], ["10:00", "10:15", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "changes": [["10:00", "10:15", "work", "SHOP-482", null], ["13:00", "13:15"], ["09:00", "09:15"]],
+      "blocks": [["09:15", "10:00", "work", "OPS-12", "Daily"], ["10:00", "10:15", "work", "SHOP-482", null], ["12:30", "13:00", "pause", null, null], ["13:15", "13:30", "pause", null, null]] }
+  ],
+  "dayOff": [
+    { "name": "les blocs posés par ses récurrences partent, les autres saisies restent", "date": "2026-10-06", "until": {},
+      "slots": [["09:15", "09:30", "work", "OPS-12", "Daily", "a"], ["09:30", "11:00", "work", "SHOP-482", "Mapping"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "blocks": [["09:30", "11:00", "work", "SHOP-482", "Mapping"]] },
+    { "name": "une récurrence qui finit ce jour-là y retire encore son bloc", "date": "2026-10-06", "until": { "a": "2026-10-06" },
+      "slots": [["09:15", "09:30", "work", "OPS-12", "Daily", "a"]],
+      "blocks": [] },
+    { "name": "le bloc d'une récurrence finie avant ce jour est une saisie comme une autre", "date": "2026-10-06", "until": { "a": "2026-10-05" },
+      "slots": [["09:15", "09:30", "work", "OPS-12", "Daily", "a"], ["12:30", "13:30", "pause", null, null, "b"]],
+      "blocks": [["09:15", "09:30", "work", "OPS-12", "Daily", "a"]] },
+    { "name": "une journée sans récurrence ne perd rien", "date": "2026-10-06", "until": {},
+      "slots": [["09:30", "11:00", "work", "SHOP-482", null]],
+      "blocks": [["09:30", "11:00", "work", "SHOP-482", null]] }
+  ]
+}

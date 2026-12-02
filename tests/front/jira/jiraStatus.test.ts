@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CheckResult, JiraApi, JiraConnection } from '../../../assets/jira/jiraApi';
 import { JiraStatus, readJiraStatus } from '../../../assets/jira/jiraStatus';
 import { refusalSentence } from '../../../assets/jira/TokenBanner';
+import { SCOPES } from '../../../assets/jira/TokenHelp';
+import { readCases } from '../grid/support';
 
 const CONNECTION: JiraConnection = {
     site: 'https://jira',
@@ -125,5 +127,11 @@ describe('le bandeau du jeton refusé', () => {
         expect(refusalSentence({ state: 'missing_scope', missingScopes: [] })).toBe(
             'Jira refuse le jeton enregistré, il lui manque un périmètre.',
         );
+    });
+});
+
+describe('les périmètres du jeton', () => {
+    it('sont ceux que le serveur demande, dans le même ordre', () => {
+        expect(SCOPES).toEqual(readCases('jira-scopes.json', 'scopes'));
     });
 });

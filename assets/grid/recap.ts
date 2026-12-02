@@ -14,7 +14,7 @@ export interface RecapTicket {
     readonly comments: readonly RecapComment[];
 }
 
-export interface RecapComment {
+interface RecapComment {
     readonly text: string;
     readonly minutes: number;
 }

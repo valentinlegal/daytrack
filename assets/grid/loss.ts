@@ -45,14 +45,8 @@ export function lossIn(occupied: Iterable<readonly [number, SlotContent]>): Loss
         }
     }
     quarters.sort((a, b) => a - b);
-    const first = quarters.at(0);
-    const last = quarters.at(-1);
-    const span =
-        first !== undefined && last !== undefined && last - first === (quarters.length - 1) * Quarter.MINUTES
-            ? { start: first, end: last + Quarter.MINUTES }
-            : null;
 
-    return { quarters: quarters.length, contents, span };
+    return { quarters: quarters.length, contents, span: Quarter.span(quarters) };
 }
 
 function sameSubject(a: SlotContent, b: SlotContent): boolean {

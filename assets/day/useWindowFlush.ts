@@ -12,7 +12,7 @@ type Flush = () => Promise<boolean>;
  * autre fenêtre, quitter la page. Créé avant la grille et les favoris, qui le reçoivent,
  * et relié à eux ensuite par useWindowFlush.
  */
-export interface OpenWindows {
+interface OpenWindows {
     /**
      * Enregistre tout ce qui est ouvert, comme un clic à côté. La promesse dit si tout s'est
      * fermé ; refusée, une fenêtre reste ouverte avec son message.
@@ -60,15 +60,12 @@ export function useWindowFlush(
         favorites,
         objective,
         sending,
-        leaveRef,
     }: {
         editing: GridEditing;
         favorites: Favorites;
         objective: { readonly open: boolean; readonly flushRef: RefObject<OpenWindow | null> };
         /** Un envoi sur Jira parti de cet onglet attend sa réponse. */
         sending: boolean;
-        /** Ce que l'application appelle avant de quitter la journée pour les réglages. */
-        leaveRef?: RefObject<() => Promise<boolean>> | undefined;
     },
 ): void {
     const saveObjective = (): Promise<boolean> => objective.flushRef.current?.save() ?? Promise.resolve(true);
@@ -86,9 +83,6 @@ export function useWindowFlush(
             editing.window === null && !objective.open
                 ? null
                 : async () => (await editing.flushWindow()) && (await saveObjective());
-        if (leaveRef !== undefined) {
-            leaveRef.current = () => flushAll();
-        }
     });
 
     const onBeforeUnload = useEffectEvent((event: BeforeUnloadEvent) => {

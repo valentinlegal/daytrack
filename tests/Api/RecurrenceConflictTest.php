@@ -3,10 +3,12 @@
 namespace App\Tests\Api;
 
 use App\Database\LockedTransaction;
+use App\Day\DayOpener;
 use App\Day\DayWriter;
 use App\Day\Quarter;
 use App\Day\SlotContent;
 use App\Day\UserCalendar;
+use App\Recurrence\ClashGuard;
 use App\Recurrence\RecurrenceClash;
 use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
@@ -308,6 +310,8 @@ final class RecurrenceConflictTest extends WebTestCase
                 $container->get(RecurrenceForecast::class),
                 $container->get(SendClosure::class),
                 $container->get(DaySendRepository::class),
+                $container->get(ClashGuard::class),
+                $container->get(DayOpener::class),
             );
 
             try {
@@ -542,6 +546,22 @@ final class RecurrenceConflictTest extends WebTestCase
         self::assertSame(['14:00-15:00 OPS-12 « Démo de sprint » ↻sprint'], self::arrows($this->day('2026-11-05'), [$new => 'sprint']));
         self::assertSame(3, $this->recurrenceRows());
         $this->assertNoClash();
+
+        // Annuler puis rétablir la coupe : la nouvelle, prolongée de nouveau, a toujours sa fois du
+        // 29 effacée, écrite à la coupe. Rien ne se refuse.
+        $undone = $this->writeWith(self::intAt($day, 'version'), [self::linked(self::demo(), $demo)], [
+            ['recurrence' => $demo, 'from' => '2026-10-21', 'to' => null],
+            ['recurrence' => $new, 'from' => null, 'to' => '2026-10-21'],
+        ], '2026-10-22');
+        $redone = $this->writeWith(self::intAt($undone, 'version'), [self::linked(self::work('14:00', '15:00', 'OPS-12', 'Démo de sprint'), $new)], [
+            ['recurrence' => $demo, 'from' => null, 'to' => '2026-10-21'],
+            ['recurrence' => $new, 'from' => '2026-10-21', 'to' => null],
+        ], '2026-10-22');
+
+        self::assertSame(['14:00-15:00 OPS-12 « Démo de sprint » ↻sprint'], self::arrows($redone, [$new => 'sprint']));
+        self::assertNull($this->recurrenceRow($new)['until']);
+        self::assertSame(['14:00-15:00 OPS-7 « Rétrospective »'], self::blocks($this->day('2026-10-29')));
+        $this->assertNoClash();
     }
 
     public function testUneFinRepousseeGardeSesFoisSauteesQuiNePrennentRien(): void
@@ -572,12 +592,11 @@ final class RecurrenceConflictTest extends WebTestCase
         $today = static::getContainer()->get(UserCalendar::class)->today();
         $repository = static::getContainer()->get(RecurrenceRepository::class);
         $recurrences = $repository->findAll();
-        $skipped = $repository->skippedAfter($today);
-        $closed = static::getContainer()->get(DaySendRepository::class)->closedAfter($today);
+        $clash = RecurrenceClash::after($today, $repository, static::getContainer()->get(DaySendRepository::class));
         foreach ($recurrences as $one) {
             foreach ($recurrences as $other) {
                 if ($one !== $other) {
-                    self::assertNull(RecurrenceClash::first($one, $other, $today, $skipped, $closed), $one->id.' croise '.$other->id);
+                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
                 }
             }
         }

@@ -2,6 +2,8 @@
 
 namespace App\Favorite;
 
+use App\Api\ApiError;
+use App\Api\Refusal;
 use App\Database\LockedTransaction;
 use App\Entity\Favorite;
 use App\Repository\FavoriteRepository;
@@ -34,7 +36,7 @@ final readonly class FavoriteWriter
         $this->write(function (array $list) use ($ticket, $name, $position): array {
             foreach ($list as $favorite) {
                 if ($favorite->ticket === $ticket) {
-                    throw new DuplicateFavorite();
+                    throw new DuplicateFavorite($ticket);
                 }
             }
             $favorite = new Favorite($ticket, $name, $position);
@@ -45,28 +47,26 @@ final readonly class FavoriteWriter
         });
     }
 
-    /** @return bool false si le favori n'existe plus : un autre onglet l'a retiré */
-    public function rename(Uuid $id, ?string $name): bool
+    /**
+     * @throws Refusal le favori n'existe plus : un autre onglet l'a retiré
+     */
+    public function rename(Uuid $id, ?string $name): void
     {
-        return $this->write(static function (array $list) use ($id, $name): ?array {
-            $favorite = self::find($list, $id);
-            if (null === $favorite) {
-                return null;
-            }
+        $this->write(static function (array $list) use ($id, $name): array {
+            $favorite = self::find($list, $id) ?? throw new Refusal(ApiError::NotFound);
             $favorite->name = $name;
 
             return $list;
         });
     }
 
-    /** @return bool false si le favori n'existe plus */
-    public function remove(Uuid $id): bool
+    /**
+     * @throws Refusal le favori n'existe plus
+     */
+    public function remove(Uuid $id): void
     {
-        return $this->write(function (array $list) use ($id): ?array {
-            $favorite = self::find($list, $id);
-            if (null === $favorite) {
-                return null;
-            }
+        $this->write(function (array $list) use ($id): array {
+            $favorite = self::find($list, $id) ?? throw new Refusal(ApiError::NotFound);
             $this->entityManager->remove($favorite);
 
             return array_values(array_filter($list, static fn (Favorite $other): bool => $other !== $favorite));
@@ -76,19 +76,19 @@ final readonly class FavoriteWriter
     /**
      * @param list<Uuid> $ids toute la liste, dans son nouvel ordre
      *
-     * @return bool false si ce ne sont plus les favoris de la liste : un autre onglet l'a changée
+     * @throws Refusal ce ne sont plus les favoris de la liste : un autre onglet l'a changée
      */
-    public function reorder(array $ids): bool
+    public function reorder(array $ids): void
     {
-        return $this->write(static function (array $list) use ($ids): ?array {
+        $this->write(static function (array $list) use ($ids): array {
             if (\count($ids) !== \count($list)) {
-                return null;
+                throw new Refusal(ApiError::Stale);
             }
             $ordered = [];
             foreach ($ids as $id) {
                 $favorite = self::find($list, $id);
                 if (null === $favorite || \in_array($favorite, $ordered, true)) {
-                    return null;
+                    throw new Refusal(ApiError::Stale);
                 }
                 $ordered[] = $favorite;
             }
@@ -98,25 +98,15 @@ final readonly class FavoriteWriter
     }
 
     /**
-     * @param \Closure(list<Favorite>): ?list<Favorite> $gesture la liste dans son nouvel ordre, ou null pour ne rien écrire
-     *
-     * @return bool false si le geste n'a rien écrit
-     *
-     * @throws DuplicateFavorite
+     * @param \Closure(list<Favorite>): list<Favorite> $gesture la liste dans son nouvel ordre
      */
-    private function write(\Closure $gesture): bool
+    private function write(\Closure $gesture): void
     {
-        return $this->transaction->run($this->favorites, function () use ($gesture): bool {
+        $this->transaction->run($this->favorites, function () use ($gesture): void {
             // Lue sous le verrou, la liste est la dernière.
-            $list = $gesture($this->favorites->ordered());
-            if (null === $list) {
-                return false;
-            }
-            foreach ($list as $position => $favorite) {
+            foreach ($gesture($this->favorites->ordered()) as $position => $favorite) {
                 $favorite->position = $position;
             }
-
-            return true;
         });
     }
 

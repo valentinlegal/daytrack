@@ -392,6 +392,11 @@ export function objectiveWindow(page: Page): Locator {
     return page.getByRole('dialog', { name: 'Objectif du jour' });
 }
 
+/** La carte d'un favori, dans la colonne de la journée. */
+export function favoriteCard(page: Page, ticket: string): Locator {
+    return page.locator('[data-favorite]').filter({ hasText: ticket });
+}
+
 export function menu(page: Page): Locator {
     return page.getByRole('menu', { name: 'Actions sur la sélection' });
 }

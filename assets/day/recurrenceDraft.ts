@@ -1,6 +1,6 @@
 import { fill, type QuarterChanges } from '../grid/changes';
 import { copyQuarters, cutRecurrence } from '../grid/clipboard';
-import type { DayState } from '../grid/day';
+import { type DayState, reachingRecurrence } from '../grid/day';
 import {
     deleteEntry,
     type EntryAction,
@@ -17,7 +17,6 @@ import { normalizeComment, sameContent, type SlotContent, unlinked } from '../gr
 import * as Quarter from '../grid/quarter';
 import {
     earliestClash,
-    fallsOn,
     LAST_WEEK,
     lastTime,
     monthlyChoices,
@@ -161,17 +160,11 @@ function firstMonthChoice(date: string, workingDays: readonly number[]): MonthCh
 
 /**
  * La récurrence que porte le bloc d'une fenêtre, s'il en porte une qui va encore jusqu'à ce
- * jour : finie avant lui — annulée depuis un autre jour —, elle ne s'y change plus.
+ * jour (reachingRecurrence) : finie avant lui — annulée depuis un autre jour —, elle ne s'y
+ * change plus.
  */
 export function linkedRecurrence(target: EntryTarget, day: DayState): Recurrence | null {
-    const id = linkedId(target);
-    const recurrence = id === null ? undefined : day.recurrences.get(id);
-
-    return recurrence === undefined || !reaches(recurrence, day.date) ? null : recurrence;
-}
-
-function linkedId(target: EntryTarget): string | null {
-    return target.kind === 'edit' ? target.block.content.recurrence : null;
+    return target.kind === 'edit' ? reachingRecurrence(day, target.block.content.recurrence) : null;
 }
 
 /**
@@ -184,10 +177,7 @@ export function initialRecurrence(target: EntryTarget, day: DayState): Recurrenc
     if (target.kind === 'part') {
         return null;
     }
-    const quarters = quartersOf(target);
-    const first = quarters[0];
-    const last = quarters.at(-1);
-    if (first === undefined || last === undefined || last - first !== (quarters.length - 1) * Quarter.MINUTES) {
+    if (Quarter.span(quartersOf(target)) === null) {
         return null;
     }
     const linked = linkedRecurrence(target, day);
@@ -333,6 +323,27 @@ export function draftSkipped(rhythm: Rhythm, linked: Recurrence | null): readonl
  */
 export type SeenDay = Pick<DayState, 'date' | 'workingDays' | 'ongoing' | 'settledAhead'>;
 
+/**
+ * Le calendrier de ce qu'on enregistre, comme le serveur le posera : son rythme, son premier
+ * jour, sa fin telle que la fenêtre la lit, et ses fois sautées. La phrase, les prochaines fois,
+ * le créneau pris et l'alternance le lisent tous.
+ */
+export function draftSchedule(
+    draft: RecurrenceDraft,
+    linked: Recurrence | null,
+    day: Pick<SeenDay, 'date' | 'workingDays'>,
+    today: string,
+): Schedule {
+    const rhythm = draftRhythm(draft, day.date, day.workingDays);
+
+    return {
+        rhythm,
+        firstDay: recurrenceFirstDay(draft, linked, day.date, today, day.workingDays),
+        until: draftUntil(draft),
+        skipped: draftSkipped(rhythm, linked),
+    };
+}
+
 /** Ce qui prend déjà le créneau qu'on règle, et ce que la fenêtre propose pour le libérer. */
 export interface DraftClash {
     /** La première autre récurrence à le prendre (earliestClash), que le refus nomme. */
@@ -350,12 +361,6 @@ export interface DraftClash {
     readonly alternate: RecurrenceDraft | null;
 }
 
-/**
- * Le créneau que la case règle est-il déjà pris par une autre récurrence ? Jugé comme le
- * serveur le jugera, sur celles que la journée a lues (DayState.ongoing) : ce qu'on crée, ce
- * qu'on change dans son rythme, ou une fin repoussée — une fin avancée ne prend rien de plus.
- * Null quand rien n'est à juger ou que le créneau est libre.
- */
 /**
  * La fin que la fenêtre lit — sa phrase, ses prochaines fois, le créneau pris, l'alternance :
  * la date de « Jusqu'au » telle qu'elle est tapée, même avant le premier jour accepté ; vide,
@@ -375,6 +380,12 @@ export function untilUnfinished(draft: RecurrenceDraft): boolean {
     return draft.incomplete === true || readDate(draft.until) === undefined;
 }
 
+/**
+ * Le créneau que la case règle est-il déjà pris par une autre récurrence ? Jugé comme le
+ * serveur le jugera, sur celles que la journée a lues (DayState.ongoing) : ce qu'on crée, ce
+ * qu'on change dans son rythme, ou une fin repoussée — une fin avancée ne prend rien de plus.
+ * Null quand rien n'est à juger ou que le créneau est libre.
+ */
 export function draftClash(
     draft: RecurrenceDraft,
     linked: Recurrence | null,
@@ -383,11 +394,16 @@ export function draftClash(
     start: number,
     end: number,
 ): DraftClash | null {
-    const until = draftUntil(draft);
     if (!draft.on || noDayChosen(draft, day.workingDays)) {
         return null;
     }
-    const rhythm = draftRhythm(draft, day.date, day.workingDays);
+    const timed = (drafted: RecurrenceDraft): TimedSchedule => ({
+        ...draftSchedule(drafted, linked, day, today),
+        start,
+        end,
+    });
+    const own = timed(draft);
+    const { rhythm, until } = own;
     if (
         linked !== null &&
         sameRhythm(rhythm, linked.rhythm) &&
@@ -396,22 +412,10 @@ export function draftClash(
         return null;
     }
     const others = [...day.ongoing.values()].filter((other) => other.id !== linked?.id);
-    const timed = (drafted: RecurrenceDraft): TimedSchedule => {
-        const its = draftRhythm(drafted, day.date, day.workingDays);
-
-        return {
-            rhythm: its,
-            firstDay: recurrenceFirstDay(drafted, linked, day.date, today, day.workingDays),
-            until,
-            start,
-            end,
-            skipped: draftSkipped(its, linked),
-        };
-    };
     // Après aujourd'hui, comme le serveur : un jour déjà venu ne reçoit plus rien d'aucune, ni un
     // jour à venir déjà envoyé. Une fois détachée ou effacée, de part ou d'autre, ne prend pas le
     // créneau.
-    const clash = earliestClash(timed(draft), others, today, day.settledAhead);
+    const clash = earliestClash(own, others, today, day.settledAhead);
     if (clash === null) {
         return null;
     }
@@ -431,76 +435,6 @@ export function draftClash(
             day.settledAhead.has(date) ? null : (taking.find((recurrence) => takesOn(recurrence, date)) ?? null),
         alternate: free ? alternate : null,
     };
-}
-
-/**
- * Une autre récurrence qui revient au même créneau les autres semaines : la fenêtre le dit,
- * « En alternance avec « Rétrospective », qui revient les autres jeudis. ». Seulement pour une
- * semaine sur n, face à une autre du même n qui partage un de ses jours, sans conflit, et
- * qui revient vraiment en alternance : une de ses fois après aujourd'hui, dans la période de
- * celle qu'on règle, une semaine où celle-ci ne tombe pas.
- */
-export function alternatingWith(
-    draft: RecurrenceDraft,
-    linked: Recurrence | null,
-    day: SeenDay,
-    today: string,
-    start: number,
-    end: number,
-): { readonly recurrence: Recurrence; readonly weekdays: readonly number[] } | null {
-    const rhythm = draftRhythm(draft, day.date, day.workingDays);
-    const until = draftUntil(draft);
-    if (!draft.on || rhythm.kind !== 'weekly' || rhythm.everyWeeks === 1) {
-        return null;
-    }
-    const own: Schedule = {
-        rhythm,
-        firstDay: recurrenceFirstDay(draft, linked, day.date, today, day.workingDays),
-        until,
-        skipped: draftSkipped(rhythm, linked),
-    };
-    for (const other of day.ongoing.values()) {
-        const shared = rhythm.weekdays.filter((weekday) => other.rhythm.weekdays.includes(weekday));
-        if (
-            other.id !== linked?.id &&
-            other.rhythm.kind === 'weekly' &&
-            other.rhythm.everyWeeks === rhythm.everyWeeks &&
-            other.start < end &&
-            start < other.end &&
-            shared.length > 0 &&
-            alternates(own, other, shared, today, day.settledAhead)
-        ) {
-            return { recurrence: other, weekdays: shared };
-        }
-    }
-
-    return null;
-}
-
-/**
- * L'autre se pose, après aujourd'hui et dans la période de la sienne, un de leurs jours
- * communs d'une semaine où la sienne ne tombe pas — ni sur un jour à venir déjà envoyé, où rien
- * ne se pose plus. Du même « une semaine sur n », leurs semaines se répètent ensemble en n
- * semaines : n + 1 suffisent, comptées après la dernière fois sautée de l'autre.
- */
-function alternates(
-    own: Schedule,
-    other: Recurrence,
-    shared: readonly number[],
-    today: string,
-    closed: ReadonlySet<string>,
-): boolean {
-    const from = [addDays(today, 1), own.firstDay, other.firstDay].reduce((last, date) => (date > last ? date : last));
-    const skipped = [...(other.skipped ?? []), ...closed].filter((date) => date >= from).sort();
-    const base = skipped.at(-1) ?? from;
-    const limit = addDays(base, 7 * (other.rhythm.everyWeeks + 1));
-    for (let date = from; date <= limit && (own.until === null || date <= own.until); date = addDays(date, 1)) {
-        if (shared.includes(isoWeekday(date)) && takesOn(other, date) && !closed.has(date) && !fallsOn(own, date)) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 /**
@@ -643,6 +577,23 @@ export function recurrenceChanged(
 }
 
 /**
+ * La plage de ce qu'on règle, en minutes : celle de la récurrence du bloc, qui peut déborder un
+ * bloc dont un quart d'heure était déjà pris le jour où elle s'est posée ; sinon, celle du bloc
+ * ou de la sélection.
+ */
+export function recurrenceRange(
+    linked: Recurrence | null,
+    target: EntryTarget,
+): { readonly start: number; readonly end: number } {
+    const quarters = quartersOf(target);
+
+    return {
+        start: linked?.start ?? quarters[0] ?? Quarter.FIRST,
+        end: linked?.end ?? (quarters.at(-1) ?? Quarter.FIRST) + Quarter.MINUTES,
+    };
+}
+
+/**
  * Ce que fait l'enregistrement de la fenêtre, la case comprise. `base` est ce qu'il ferait
  * sans elle (saveEntry, pauseEntry).
  *
@@ -705,15 +656,8 @@ export function recurrenceAction(
     }
     // Un créneau qu'une autre récurrence prend déjà : la fenêtre le dit déjà sous les prochaines
     // fois, et Enregistrer ne part pas.
-    const quarters = quartersOf(target);
-    const clash = draftClash(
-        draft,
-        linked,
-        day,
-        today,
-        linked?.start ?? quarters[0] ?? Quarter.FIRST,
-        linked?.end ?? (quarters.at(-1) ?? Quarter.FIRST) + Quarter.MINUTES,
-    );
+    const { start, end } = recurrenceRange(linked, target);
+    const clash = draftClash(draft, linked, day, today, start, end);
     if (clash !== null) {
         return { kind: 'refuse', weekdays: null, until: null, rhythm: takenRefusal(clash.recurrence) };
     }
@@ -812,27 +756,22 @@ export function selectionErase(
     today: string,
     aimed: number | null = null,
 ): { readonly target: EntryTarget; readonly action: AskAction } | null {
-    if (day.date < today) {
+    const selected = selectedRecurrence(day, quarters, today);
+    if (selected === null) {
         return null;
     }
-    const filled = quarters.filter((quarter) => day.grid.at(quarter) !== null);
-    const id = filled.length === 0 ? null : (day.grid.at(filled[0] ?? Quarter.FIRST)?.recurrence ?? null);
-    if (id === null || !filled.every((quarter) => day.grid.at(quarter)?.recurrence === id)) {
-        return null;
-    }
-    const occurrence = occurrenceIn(day.grid, id);
-    // La question s'ouvre sous le quart d'heure visé, dans son bloc.
-    const target = targetAt(
-        day.grid,
-        aimed !== null && occurrence.includes(aimed) ? aimed : (occurrence[0] ?? Quarter.FIRST),
-    );
-    const linked = linkedRecurrence(target, day);
-    if (linked === null || !occurrence.every((quarter) => filled.includes(quarter))) {
+    const { filled, linked } = selected;
+    const occurrence = occurrenceIn(day.grid, linked.id);
+    if (!occurrence.every((quarter) => filled.includes(quarter))) {
         return null;
     }
 
     return {
-        target,
+        // La question s'ouvre sous le quart d'heure visé, dans son bloc.
+        target: targetAt(
+            day.grid,
+            aimed !== null && occurrence.includes(aimed) ? aimed : (occurrence[0] ?? Quarter.FIRST),
+        ),
         action: erasing(
             { kind: 'write', changes: fill(quarters, null), gesture: 'clear' },
             fill(occurrence, null),
@@ -842,6 +781,29 @@ export function selectionErase(
 }
 
 type AskAction = Extract<EntryAction, { readonly kind: 'ask' }>;
+
+/**
+ * La récurrence que portent tous les quarts d'heure saisis d'une sélection, d'aujourd'hui ou d'un
+ * jour à venir, si elle va encore jusqu'à ce jour, et ces quarts d'heure ; null sinon — un jour
+ * passé, rien de saisi, un bloc qui ne revient pas, ou d'autres saisies avec elle. Effacer et
+ * raccourcir la sélection en partent.
+ */
+function selectedRecurrence(
+    day: DayState,
+    quarters: readonly number[],
+    today: string,
+): { readonly filled: readonly number[]; readonly linked: Recurrence } | null {
+    const filled = quarters.filter((quarter) => day.grid.at(quarter) !== null);
+    const first = filled[0];
+    const linked =
+        day.date < today || first === undefined
+            ? null
+            : reachingRecurrence(day, day.grid.at(first)?.recurrence ?? null);
+
+    return linked === null || !filled.every((quarter) => day.grid.at(quarter)?.recurrence === linked.id)
+        ? null
+        : { filled, linked };
+}
 
 function erasing(base: WriteAction, occurrence: QuarterChanges, linked: Recurrence): AskAction {
     // Ses autres morceaux ce jour-là s'effacent avec elle, quelle que soit la réponse : les deux
@@ -917,26 +879,23 @@ export function selectionShorten(
     quarters: readonly number[],
     today: string,
 ): { readonly target: EntryTarget; readonly action: AskAction } | null {
-    if (day.date < today) {
+    const selected = selectedRecurrence(day, quarters, today);
+    if (selected === null) {
         return null;
     }
-    const filled = quarters.filter((quarter) => day.grid.at(quarter) !== null);
-    const id = filled.length === 0 ? null : (day.grid.at(filled[0] ?? Quarter.FIRST)?.recurrence ?? null);
-    const linked = id === null ? undefined : day.recurrences.get(id);
-    if (
-        id === null ||
-        linked === undefined ||
-        !reaches(linked, day.date) ||
-        !filled.every((quarter) => day.grid.at(quarter)?.recurrence === id)
-    ) {
-        return null;
-    }
-    const occurrence = occurrenceIn(day.grid, id);
+    const { filled, linked } = selected;
+    const occurrence = occurrenceIn(day.grid, linked.id);
     const content = day.grid.at(occurrence[0] ?? Quarter.FIRST);
     const kept = occurrence.filter((quarter) => !filled.includes(quarter));
     const start = kept[0];
     const last = kept.at(-1);
-    if (!isWhole(linked, occurrence) || content === null || start === undefined || last === undefined || !isRun(kept)) {
+    if (
+        !isWhole(linked, occurrence) ||
+        content === null ||
+        start === undefined ||
+        last === undefined ||
+        Quarter.span(kept) === null
+    ) {
         return null;
     }
 
@@ -960,7 +919,7 @@ export function selectionShorten(
 }
 
 /** Un bloc qui revient qu'un geste allonge, et ses heures après lui. */
-export interface Extension {
+interface Extension {
     readonly linked: Recurrence;
     /** Ce qu'il pose, tel que la grille le montre. */
     readonly content: SlotContent;
@@ -1001,7 +960,7 @@ export function extension(day: DayState, changes: QuarterChanges, today: string)
         const last = all.at(-1);
         if (
             written.every((quarter) => occurrence.includes(quarter)) ||
-            !isRun(all) ||
+            Quarter.span(all) === null ||
             start === undefined ||
             last === undefined
         ) {
@@ -1020,7 +979,7 @@ export function extension(day: DayState, changes: QuarterChanges, today: string)
  *
  * @param rule le rythme et la fin qu'elle garde
  */
-export function extending(extended: Extension, base: WriteAction, rule: RecurrenceRule): AskAction {
+function extending(extended: Extension, base: WriteAction, rule: RecurrenceRule): AskAction {
     const changes = new Map(
         [...base.changes].map(([quarter, cell]) => [quarter, cell === null ? null : unlinked(cell)]),
     );
@@ -1066,14 +1025,6 @@ function isWhole(recurrence: Recurrence, occurrence: readonly number[]): boolean
     return (
         occurrence[0] === recurrence.start &&
         occurrence.length === (recurrence.end - recurrence.start) / Quarter.MINUTES &&
-        isRun(occurrence)
+        Quarter.span(occurrence) !== null
     );
-}
-
-/** Des quarts d'heure qui se suivent, sans trou. */
-function isRun(quarters: readonly number[]): boolean {
-    const first = quarters[0];
-    const last = quarters.at(-1);
-
-    return first !== undefined && last !== undefined && last - first === (quarters.length - 1) * Quarter.MINUTES;
 }

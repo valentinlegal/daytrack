@@ -1,3 +1,5 @@
+import { readStored, writeStored } from '../browserStorage';
+
 /**
  * La largeur de la colonne de gauche, réglée au pointeur : de
  * --w-side-narrow à --w-side-max, --w-side par défaut. Elle vaut d'une session à
@@ -31,25 +33,12 @@ export function clampWidth(width: number, bounds: SideBounds): number {
  * navigateur refuse l'accès au stockage.
  */
 export function readSideWidth(storage: () => Pick<Storage, 'getItem'>, bounds: SideBounds): number | null {
-    let stored: string | null;
-    try {
-        stored = storage().getItem(SIDE_WIDTH_STORAGE_KEY);
-    } catch {
-        return null;
-    }
+    const stored = readStored(storage, SIDE_WIDTH_STORAGE_KEY);
     // Un nombre de pixels entier, rien d'autre : Number('') vaudrait 0.
     return stored !== null && /^\d{1,4}$/.test(stored) ? clampWidth(Number(stored), bounds) : null;
 }
 
 /** Retient la largeur ; null l'oublie, et la colonne revient à sa largeur de départ. */
 export function writeSideWidth(storage: () => Pick<Storage, 'setItem' | 'removeItem'>, width: number | null): void {
-    try {
-        if (width === null) {
-            storage().removeItem(SIDE_WIDTH_STORAGE_KEY);
-        } else {
-            storage().setItem(SIDE_WIDTH_STORAGE_KEY, String(width));
-        }
-    } catch {
-        // Sans stockage, la largeur vaut le temps de la page.
-    }
+    writeStored(storage, SIDE_WIDTH_STORAGE_KEY, width === null ? null : String(width));
 }

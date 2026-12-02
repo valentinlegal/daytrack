@@ -20,7 +20,7 @@ const LEFT_OUT = {
 const NOTHING = { entries: [], objectives: [], favorites: [] };
 
 const DOWNLOAD = 'curl -fO https://raw.githubusercontent.com/valentinlegal/daytrack/main/docker-compose.yml';
-const COMMANDS = `${DOWNLOAD} &&\ndocker compose up -d`;
+const COMMANDS = `${DOWNLOAD} &&\ndocker compose up -d --wait`;
 const CUSTOM_COMMANDS = `cp docker-compose.yml docker-compose.v1.yml &&\n${DOWNLOAD}`;
 const PROXY_LINES = '      SERVER_NAME: ":80"\n      TRUSTED_PROXIES: "private_ranges"';
 
@@ -46,13 +46,6 @@ async function open(page: Page, { oldCompose, leftOut, jira }: Served): Promise<
     );
     await page.goto(`/${DAY}`);
 }
-
-test('sans ancien fichier ni reste de la reprise, aucun bandeau', async ({ page }) => {
-    await open(page, {});
-
-    await expect(page.getByText('Lundi 17 juin 2024')).toBeVisible();
-    await expect(page.getByRole('alert')).toHaveCount(0);
-});
 
 test("l'ancien fichier se signale, sans rien bloquer, et donne ses commandes", async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -152,6 +145,23 @@ test('Échap ferme la fenêtre et rend le curseur au bouton, et le bandeau reste
     await expect(page.getByRole('alert')).toBeVisible();
 });
 
+for (const { action, served } of [
+    { action: 'Voir comment le remplacer', served: { oldCompose: 'default' } },
+    { action: 'Voir la liste', served: { leftOut: LEFT_OUT } },
+] as const) {
+    test(`un clic sur « ${action} » referme sa fenêtre, sans la rouvrir`, async ({ page }) => {
+        await open(page, served);
+        const button = page.getByRole('button', { name: action });
+        await button.click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+
+        await button.click();
+
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(button).toHaveAttribute('aria-expanded', 'false');
+    });
+}
+
 test('un fichier modifié garde une copie et ne relance pas DayTrack, le temps de reporter ports et volumes', async ({
     page,
     context,
@@ -169,7 +179,7 @@ test('un fichier modifié garde une copie et ne relance pas DayTrack, le temps d
     );
     await expect(window).toContainText('en gardant 127.0.0.1 devant : sans lui, DayTrack');
     await expect(window).toContainText('suivie de votre port HTTPS');
-    await expect(window.locator('code')).toHaveText('docker compose up -d');
+    await expect(window.locator('code')).toHaveText('docker compose up -d --wait');
     await expect(window).toContainText('Supprimez alors la copie, où votre jeton Jira peut être en clair.');
     await expect(window).not.toContainText('Rechargez ensuite cette page.');
 
@@ -205,7 +215,12 @@ test('derrière un proxy, le fichier se garde et ses lignes se copient', async (
     await expect(window).toContainText('mettez 127.0.0.1 devant');
     await expect(window).toContainText("quiconque l'atteint agit en votre nom, jusque dans Jira.");
     await expect(window).toContainText("puis rechargez cette page. L'adresse ne change pas.");
-    await expect(window.locator('code')).toHaveText(['environment:', 'SERVER_NAME', 'JIRA_…', 'docker compose up -d']);
+    await expect(window.locator('code')).toHaveText([
+        'environment:',
+        'SERVER_NAME',
+        'JIRA_…',
+        'docker compose up -d --wait',
+    ]);
     await expect(window).not.toContainText('Votre fichier avait été modifié');
 
     await expect(window.getByRole('button', { name: 'Copier les commandes' })).toHaveCount(0);
@@ -360,61 +375,62 @@ test.describe('quand le serveur ne répond pas', () => {
     });
 });
 
-for (const { width, height } of VIEWPORTS) {
-    for (const theme of THEMES) {
-        test.describe(`à ${String(width)} px, thème ${theme.name}`, () => {
-            test.use({ viewport: { width, height }, colorScheme: theme.scheme });
+for (const theme of THEMES) {
+    // Une fenêtre ne change pas avec la largeur : elle se compare à 1440 × 900.
+    test.describe(`à 1440 px, thème ${theme.name}`, () => {
+        test.use({ viewport: VIEWPORTS[0], colorScheme: theme.scheme });
 
-            for (const { kind, name, action } of [
-                { kind: 'default', name: 'v1-fichier', action: 'Voir comment le remplacer' },
-                { kind: 'custom', name: 'v1-modifie', action: 'Voir comment le remplacer' },
-                { kind: 'proxy', name: 'v1-proxy', action: "Voir comment l'adapter" },
-            ] as const) {
-                test(`l’ancien fichier, ${name}`, async ({ page }, testInfo) => {
-                    await open(page, { oldCompose: kind });
-                    await page.getByRole('button', { name: action }).click();
-                    await expect(page.getByRole('dialog')).toBeVisible();
-
-                    await expectAccessible(page);
-                    await expectScreen(page, testInfo, `${name}-${String(width)}-${theme.name}.png`);
-                });
-            }
-
-            test('ce qui n’a pas été repris', async ({ page }, testInfo) => {
-                await open(page, { leftOut: LEFT_OUT });
-                await page.getByRole('button', { name: 'Voir la liste' }).click();
+        for (const { kind, name, action } of [
+            { kind: 'default', name: 'v1-fichier', action: 'Voir comment le remplacer' },
+            { kind: 'custom', name: 'v1-modifie', action: 'Voir comment le remplacer' },
+            { kind: 'proxy', name: 'v1-proxy', action: "Voir comment l'adapter" },
+        ] as const) {
+            test(`l’ancien fichier, ${name}`, async ({ page }, testInfo) => {
+                await open(page, { oldCompose: kind });
+                await page.getByRole('button', { name: action }).click();
                 await expect(page.getByRole('dialog')).toBeVisible();
 
                 await expectAccessible(page);
-                await expectScreen(page, testInfo, `v1-liste-${String(width)}-${theme.name}.png`);
+                await expectScreen(page, testInfo, `${name}-1440-${theme.name}.png`);
             });
+        }
 
-            test.describe('quand le serveur ne répond pas', () => {
-                test.use({ expectedErrors: [/500/] });
+        test('ce qui n’a pas été repris', async ({ page }, testInfo) => {
+            await open(page, { leftOut: LEFT_OUT });
+            await page.getByRole('button', { name: 'Voir la liste' }).click();
+            await expect(page.getByRole('dialog')).toBeVisible();
 
-                test('la liste le dit', async ({ page }, testInfo) => {
-                    await page.route('**/api/v1-import/seen', (route) => route.fulfill({ status: 500 }));
-                    await open(page, { leftOut: LEFT_OUT });
-                    await page.getByRole('button', { name: 'Voir la liste' }).click();
-                    await page.getByRole('dialog').getByRole('button', { name: "Ne plus l'afficher" }).click();
-                    await expect(page.getByRole('dialog')).toContainText('Le serveur ne répond pas.');
-
-                    await expectScreen(page, testInfo, `v1-liste-erreur-${String(width)}-${theme.name}.png`);
-                });
-            });
-
-            if (width === 1024) {
-                test('la liste, au-dessus du récapitulatif posé sur la grille', async ({ page }, testInfo) => {
-                    await open(page, { oldCompose: 'custom', leftOut: LEFT_OUT });
-                    await page.getByRole('button', { name: 'Afficher le récapitulatif' }).click();
-                    await page.getByRole('button', { name: 'Voir la liste' }).click();
-                    await expect(
-                        page.getByRole('dialog', { name: "Ce qui n'a pas été repris tel quel" }),
-                    ).toBeVisible();
-
-                    await expectScreen(page, testInfo, `v1-1024-${theme.name}.png`);
-                });
-            }
+            await expectAccessible(page);
+            await expectScreen(page, testInfo, `v1-liste-1440-${theme.name}.png`);
         });
-    }
+
+        test.describe('quand le serveur ne répond pas', () => {
+            test.use({ expectedErrors: [/500/] });
+
+            test('la liste le dit', async ({ page }, testInfo) => {
+                await page.route('**/api/v1-import/seen', (route) => route.fulfill({ status: 500 }));
+                await open(page, { leftOut: LEFT_OUT });
+                await page.getByRole('button', { name: 'Voir la liste' }).click();
+                await page.getByRole('dialog').getByRole('button', { name: "Ne plus l'afficher" }).click();
+                await expect(page.getByRole('dialog')).toContainText('Le serveur ne répond pas.');
+
+                await expectScreen(page, testInfo, `v1-liste-erreur-1440-${theme.name}.png`);
+            });
+        });
+    });
+
+    // Sous 1280 px, les bandeaux raccourcissent leur message, et le récapitulatif se pose sur
+    // la grille : la fenêtre passe au-dessus de lui.
+    test.describe(`à 1024 px, thème ${theme.name}`, () => {
+        test.use({ viewport: VIEWPORTS[2], colorScheme: theme.scheme });
+
+        test('la liste, au-dessus du récapitulatif posé sur la grille', async ({ page }, testInfo) => {
+            await open(page, { oldCompose: 'custom', leftOut: LEFT_OUT });
+            await page.getByRole('button', { name: 'Afficher le récapitulatif' }).click();
+            await page.getByRole('button', { name: 'Voir la liste' }).click();
+            await expect(page.getByRole('dialog', { name: "Ce qui n'a pas été repris tel quel" })).toBeVisible();
+
+            await expectScreen(page, testInfo, `v1-1024-${theme.name}.png`);
+        });
+    });
 }

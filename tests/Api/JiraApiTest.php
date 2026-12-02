@@ -11,7 +11,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 /**
  * La connexion à Jira, par ses routes, comme la bienvenue et les réglages s'en
  * servent — et comme une page hostile essaierait. Le jeton y entre et n'en ressort
- * jamais : ni dans une réponse, ni dans la base en clair, ni dans un journal.
+ * jamais : ni dans une réponse, même chiffré, ni dans la base en clair, ni dans un journal.
  */
 final class JiraApiTest extends WebTestCase
 {
@@ -22,6 +22,9 @@ final class JiraApiTest extends WebTestCase
 
     /** @var list<string> chaque réponse reçue, pour vérifier qu'aucune ne porte le jeton */
     private array $responses = [];
+
+    /** @var list<?string> le jeton chiffré que la base tenait après chaque réponse */
+    private array $encrypted = [];
 
     public function testSansConnexionDayTrackNEstPasRelie(): void
     {
@@ -305,6 +308,10 @@ final class JiraApiTest extends WebTestCase
         $this->simulate('jeton', ['refuse' => true]);
         $this->check();
         $this->state();
+        // Les réglages lisent la connexion à Jira : leur réponse ne porte pas plus le jeton.
+        $this->browser->request('GET', '/api/settings');
+        self::assertResponseIsSuccessful();
+        $this->keep();
 
         foreach ([Catalog::API_TOKEN, Catalog::SCOPED_TOKEN, Catalog::READ_ONLY_TOKEN, 'jeton-expire', 'jeton avec espaces'] as $token) {
             foreach ($this->responses as $response) {
@@ -315,6 +322,16 @@ final class JiraApiTest extends WebTestCase
             self::assertStringNotContainsString($token, $written);
             self::assertStringNotContainsString(base64_encode(Catalog::ACCOUNT_EMAIL.':'.$token), $written);
             self::assertStringNotContainsString($token, (string) json_encode($this->connectionRow()));
+        }
+
+        // Chaque connexion gardée chiffre le jeton à nouveau : aucun des chiffrés qu'a tenus
+        // la base ne sort dans une réponse.
+        $encrypted = array_unique(array_filter($this->encrypted, \is_string(...)));
+        self::assertNotEmpty($encrypted);
+        foreach ($encrypted as $stored) {
+            foreach ($this->responses as $response) {
+                self::assertEncryptedTokenNotIn($response, $stored);
+            }
         }
     }
 
@@ -329,7 +346,7 @@ final class JiraApiTest extends WebTestCase
         }
 
         $response = $this->send($method, $uri, $fields);
-        $this->responses[] = (string) $this->browser->getResponse()->getContent();
+        $this->keep();
 
         return $response;
     }
@@ -355,7 +372,7 @@ final class JiraApiTest extends WebTestCase
     private function state(): array
     {
         $this->browser->request('GET', '/api/jira');
-        $this->responses[] = (string) $this->browser->getResponse()->getContent();
+        $this->keep();
         self::assertResponseIsSuccessful();
 
         return $this->json();
@@ -367,10 +384,17 @@ final class JiraApiTest extends WebTestCase
     private function check(): array
     {
         [$status, $body] = $this->send('POST', '/api/jira/check', []);
-        $this->responses[] = (string) $this->browser->getResponse()->getContent();
+        $this->keep();
         self::assertSame(200, $status);
 
         return $body;
+    }
+
+    /** Garde la réponse reçue, en-têtes compris, et le jeton chiffré que la base tient après elle. */
+    private function keep(): void
+    {
+        $this->responses[] = (string) $this->browser->getResponse();
+        $this->encrypted[] = $this->encryptedToken();
     }
 
     /**

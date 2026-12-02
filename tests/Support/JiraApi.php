@@ -55,4 +55,25 @@ trait JiraApi
     {
         return static::getContainer()->get(TokenCipher::class);
     }
+
+    /** Le jeton tel que la base le garde, chiffré ; null tant que DayTrack n'est pas relié. */
+    protected function encryptedToken(): ?string
+    {
+        $encrypted = $this->connection()->fetchOne('SELECT encrypted_token FROM jira_connection');
+
+        return \is_string($encrypted) ? $encrypted : null;
+    }
+
+    /**
+     * Le jeton chiffré ne sort pas plus que le jeton, même échappé. Une réponse en
+     * échapperait les signes — « \/ » dans un JSON, « &#x3A; » dans un attribut —, jamais
+     * les lettres ni les chiffres : sa plus longue suite de lettres et de chiffres le trahit.
+     */
+    protected static function assertEncryptedTokenNotIn(string $response, string $encrypted): void
+    {
+        preg_match_all('/[A-Za-z0-9]+/', $encrypted, $runs);
+        $longest = array_reduce($runs[0], static fn (string $longest, string $run): string => \strlen($run) > \strlen($longest) ? $run : $longest, '');
+
+        Assert::assertStringNotContainsString($longest, $response, 'Le jeton chiffré, même échappé.');
+    }
 }

@@ -16,7 +16,7 @@ export type Address =
     | { readonly screen: 'other' };
 
 /** Une adresse que l'écran écrit : jamais « autre chose ». */
-export type ShownAddress = Exclude<Address, { readonly screen: 'other' }>;
+type ShownAddress = Exclude<Address, { readonly screen: 'other' }>;
 
 export const SETTINGS: ShownAddress = { screen: 'settings' };
 

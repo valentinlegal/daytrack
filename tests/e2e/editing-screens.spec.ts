@@ -1,6 +1,6 @@
 import { writeDay } from './day';
 import { EDITING_SCREENS, editingDay, openSampleDay } from './editing';
-import { expectAccessible, expectScreen, test, THEMES, VIEWPORTS } from './fixtures';
+import { expectAccessible, expectScreen, test, THEMES, viewportsOf } from './fixtures';
 import { SCENARIOS } from './scenarios';
 
 /**
@@ -8,14 +8,15 @@ import { SCENARIOS } from './scenarios';
  * `edition-clavier`, `menu-nouveau`, `modifier-selection`, `selection`,
  * `selection-vide`, `annulation`, `objectif`, `remplacer` et `remplace`, amenés par leurs
  * gestes sur la journée d'exemple « en-cours », à 15:20. Chacun a sa capture de
- * référence aux trois largeurs et dans les deux thèmes, et son contrôle d'accessibilité.
+ * référence à 1440 × 900, dans les deux thèmes — une fenêtre ne change pas avec la
+ * largeur —, et son contrôle d'accessibilité.
  */
 
 const ENTRIES = SCENARIOS[0]?.entries ?? [];
 
 test.describe('les écrans de la saisie', () => {
     EDITING_SCREENS.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf().forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = editingDay(s * 6 + v * 2 + t);
 

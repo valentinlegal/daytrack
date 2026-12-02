@@ -1,17 +1,17 @@
 import type { Page } from '@playwright/test';
 
 import { freezeTime, startTimeAt, weekdaysFrom, writeDay } from './day';
-import { expect, expectAccessible, expectScreen, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, test, THEMES, viewportsOf } from './fixtures';
 import { SCENARIOS } from './scenarios';
 import { AVAILABLE, updateButton, updateWindow } from './version';
 
 /**
  * Les écrans `maj`, `maj-copie` et `maj-refus` : le bouton du pied de colonne et sa
- * fenêtre, sur la journée d'exemple. Chacun a sa capture de référence aux trois
- * largeurs et dans les deux thèmes, et son contrôle d'accessibilité. L'heure ne s'arrête
- * que pour `maj-copie` : « Commandes copiées » ne part pas avant la capture. Arrêtée,
- * elle retiendrait aussi la fenêtre, qui ne se replacerait plus quand un message la
- * grandit.
+ * fenêtre, sur la journée d'exemple. Chacun a sa capture de référence à 1440 × 900 dans
+ * les deux thèmes, `maj` aussi à 1024 × 720, et son contrôle d'accessibilité.
+ * L'heure ne s'arrête que pour `maj-copie` : « Commandes copiées » ne part pas avant la
+ * capture. Arrêtée, elle retiendrait aussi la fenêtre, qui ne se replacerait plus quand un
+ * message la grandit.
  */
 const BASE = SCENARIOS.find((scenario) => scenario.name === 'en-cours')?.entries ?? [];
 
@@ -26,12 +26,14 @@ interface Screen {
     readonly refused?: boolean;
     /** Ce qui l'amène, la fenêtre ouverte. */
     readonly reach: (page: Page) => Promise<void>;
+    /** Se compare aussi à 1024 × 720 : le pied de colonne s'y resserre. */
+    readonly reflows?: 1280;
 }
 
 const copy = (page: Page) => updateWindow(page).getByRole('button', { name: 'Copier les commandes' }).click();
 
 const SCREENS: Screen[] = [
-    { name: 'maj', reach: () => Promise.resolve() },
+    { name: 'maj', reflows: 1280, reach: () => Promise.resolve() },
     {
         name: 'maj-copie',
         frozen: true,
@@ -54,7 +56,7 @@ test.use({ available: AVAILABLE, permissions: ['clipboard-read', 'clipboard-writ
 
 test.describe('les écrans de la nouvelle version', () => {
     SCREENS.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf(screen.reflows).forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = workday(s * 6 + v * 2 + t);
 

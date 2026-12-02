@@ -93,6 +93,21 @@ describe('la liste des favoris', () => {
         expect(list.current().favorites?.[1]?.name).toBe('Daily');
     });
 
+    it('ne compte pas comme refusé un favori déjà retiré dans un autre onglet : l’écran n’en dit rien', async () => {
+        // Given
+        const { list, server, tickets } = await opened('SHOP-482', 'OPS-12');
+        const second = server.list[1]?.id ?? '';
+        server.list = server.list.filter((favorite) => favorite.id !== second);
+
+        // When
+        const { outcome } = await list.remove(second);
+
+        // Then
+        expect(outcome).toEqual({ kind: 'stale' });
+        expect(tickets()).toEqual(['SHOP-482']);
+        expect(list.refusals()).toBe(0);
+    });
+
     it('déplace un favori à sa nouvelle place, et ne dit rien quand il y est déjà', async () => {
         const { list, server, tickets } = await opened('SHOP-482', 'OPS-12', 'SHOP-519');
         const first = server.list[0]?.id ?? '';
@@ -205,6 +220,22 @@ describe('le décalage d’un favori', () => {
         expect(tickets()).toEqual(['SHOP-482', 'OPS-12']);
     });
 
+    it('compte comme refusé un doublon que la liste relue ne retrouve pas : l’écran le dit', async () => {
+        // Given
+        const { list, server } = await opened('SHOP-482');
+        server.list.push(
+            ...new FakeFavoritesServer().seed('OPS-7').map((favorite) => ({ ...favorite, id: 'ailleurs' })),
+        );
+        server.readsFail = true;
+
+        // When
+        const { outcome } = await list.place('OPS-7', 0);
+
+        // Then
+        expect(outcome.kind).toBe('invalid');
+        expect(list.refusals()).toBe(1);
+    });
+
     it("relit la liste et déplace le favori qu'un autre onglet avait déjà ajouté", async () => {
         const { list, server, tickets } = await opened('SHOP-482', 'OPS-12');
         server.list.push(
@@ -216,6 +247,8 @@ describe('le décalage d’un favori', () => {
         expect(outcome).toEqual({ kind: 'saved' });
         expect(added).toBeNull();
         expect(tickets()).toEqual(['OPS-7', 'SHOP-482', 'OPS-12']);
+        // Le doublon refusé, puis déplacé, n'est pas un refus : l'écran n'en dit rien.
+        expect(list.refusals()).toBe(0);
         expect(server.requests).toEqual([
             'POST OPS-7',
             'GET',

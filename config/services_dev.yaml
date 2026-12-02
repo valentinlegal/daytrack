@@ -1,6 +1,6 @@
 # Les services du développement seul. Jamais dans l'image publiée (.dockerignore).
 services:
-    # Le Jira simulé a un certificat signé par l'autorité locale de Caddy : on ne lui
+    # Le Jira simulé a un certificat signé par son autorité locale : on ne lui
     # fait confiance qu'à lui, et un vrai Jira joint depuis le poste garde les
     # autorités du système.
     jira.client.simulated:

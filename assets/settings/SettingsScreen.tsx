@@ -1,10 +1,13 @@
-import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { ExternalLink } from '../components/ExternalLink';
 import { BackIcon } from '../components/icons';
 import { LogoLink } from '../components/LogoLink';
+import { MESSAGE_DURATION, Toast, type ToastMessage } from '../components/Toast';
 import type { CheckResult, JiraApi, JiraConnection } from '../jira/jiraApi';
 import { type JiraOutcome, type JiraPending, JiraSection } from '../jira/JiraSection';
+import { ALL_SAVED, useSaveShortcut } from '../useSaveShortcut';
+import { useStore } from '../useStore';
 import { REPOSITORY } from '../version/versionApi';
 import { AppearanceSection } from './AppearanceSection';
 import { DaySection, type ObjectiveField } from './DaySection';
@@ -48,10 +51,7 @@ export function SettingsScreen({
     onBack: () => void;
 }) {
     const editor = useMemo(() => new SettingsEditor(settingsApi), [settingsApi]);
-    const snapshot = useSyncExternalStore(
-        (listener) => editor.subscribe(listener),
-        () => editor.current(),
-    );
+    const snapshot = useStore(editor);
     useEffect(() => {
         void editor.load();
     }, [editor]);
@@ -123,6 +123,38 @@ export function SettingsScreen({
             }
         });
     };
+
+    // Ctrl/⌘+S : la section Jira modifiée s'enregistre comme par son bouton. Sinon, la durée
+    // tapée part comme par Entrée, et le message dit que tout est enregistré, une fois arrivé
+    // ce qui part encore ; un refus, ou un échec, se dit sous son contrôle, sans lui.
+    const [savedMessage, setSavedMessage] = useState<ToastMessage | null>(null);
+    const savedKeyRef = useRef(0);
+    useSaveShortcut(() => {
+        if (jiraRef.current?.modified() === true) {
+            jiraRef.current.save();
+
+            return;
+        }
+        if (snapshot.settings === null || pendingRef.current?.commit() === false) {
+            return;
+        }
+        // Le message parti sous le curseur le rend là où il était.
+        const focused = document.activeElement;
+        void editor.saved().then((saved) => {
+            if (saved) {
+                savedKeyRef.current += 1;
+                setSavedMessage({
+                    key: savedKeyRef.current,
+                    content: ALL_SAVED,
+                    returnFocus: () => {
+                        if (focused instanceof HTMLElement) {
+                            focused.focus();
+                        }
+                    },
+                });
+            }
+        });
+    });
 
     useEffect(() => {
         leaveRef.current = settle;
@@ -220,11 +252,21 @@ export function SettingsScreen({
                     </>
                 )}
             </main>
+            {/* En bas de la fenêtre, centré comme la colonne, au-dessus de la page qui défile. */}
+            <div className="fixed inset-x-0 bottom-0 z-(--z-toast)">
+                <Toast
+                    message={savedMessage}
+                    duration={MESSAGE_DURATION}
+                    onDismiss={() => {
+                        setSavedMessage(null);
+                    }}
+                />
+            </div>
         </div>
     );
 }
 
 /** « 2026 », puis « 2026-2027 » quand une version sort une autre année. */
-export function copyrightYears(first: number, built: number): string {
+function copyrightYears(first: number, built: number): string {
     return built > first ? `${String(first)}-${String(built)}` : String(first);
 }

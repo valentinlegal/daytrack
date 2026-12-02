@@ -20,20 +20,21 @@ final readonly class JiraWorklog
     }
 
     /**
-     * Le texte d'un commentaire au format des documents d'Atlassian, comme DayTrack le
-     * garde (EntryText::line()) : la relecture compare les deux à l'identique, et le
-     * moindre écart dirait « Écart » à chaque envoi d'un ticket commenté. Null s'il est vide.
+     * Le texte d'un commentaire au format des documents d'Atlassian, ramené sur une ligne
+     * comme la saisie l'exige (EntryText::oneLine()), même écrit dans Jira sur plusieurs :
+     * la relecture compare les deux à l'identique, et le moindre écart finirait en
+     * « Envoi partiel » à chaque envoi d'un ticket commenté. Null s'il est vide.
      */
     public static function textOf(mixed $document): ?string
     {
         if (\is_string($document)) {
-            return self::line($document);
+            return EntryText::oneLine($document);
         }
 
         $parts = [];
         self::collect($document, $parts);
 
-        return self::line(implode(' ', $parts));
+        return EntryText::oneLine(implode(' ', $parts));
     }
 
     /**
@@ -67,11 +68,5 @@ final readonly class JiraWorklog
         foreach (\is_array($node['content'] ?? null) ? $node['content'] : [] as $child) {
             self::collect($child, $parts);
         }
-    }
-
-    /** Un commentaire écrit dans Jira peut tenir sur plusieurs lignes : DayTrack n'en garde qu'une. */
-    private static function line(string $text): ?string
-    {
-        return EntryText::line(preg_replace('/[\p{Cc}\p{Zl}\p{Zp}]+/u', ' ', $text) ?? $text);
     }
 }

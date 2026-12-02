@@ -83,7 +83,6 @@ final class AppController extends AbstractController
             'screen' => $screen,
             'date' => $date,
             'timezone' => $this->timezone,
-            'future_days' => UserCalendar::FUTURE_DAYS,
             // Les flèches de la barre les sautent dès le premier rendu ; chaque journée lue les redit.
             'working_days' => implode(' ', $this->settings->workingDays()),
             // Pas relié, la bienvenue tient lieu de journée ; refusé, le bandeau s'affiche

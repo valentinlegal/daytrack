@@ -33,6 +33,7 @@ export function FavoritesColumn({
     calendar = null,
     version = null,
     onSettings,
+    settingsBusy = false,
 }: {
     favorites: Favorites;
     resizer: ReactNode;
@@ -42,6 +43,8 @@ export function FavoritesColumn({
     version?: ReactNode;
     /** Le bouton Réglages du pied de colonne ; sans lui, pas de pied. */
     onSettings?: (() => void) | undefined;
+    /** Les réglages attendent que la journée ait tout enregistré. */
+    settingsBusy?: boolean;
 }) {
     const { snapshot, form, drag, columnRef, listRef, dragCardRef, addButtonRef } = favorites;
     const list = snapshot.favorites;
@@ -128,7 +131,7 @@ export function FavoritesColumn({
                 )}
             </FadingList>
             {snapshot.failed && (
-                <GeneralError message="Les favoris ne se lisent pas. Rechargez la page." className="px-5" />
+                <GeneralError message="DayTrack n'a pas pu afficher les favoris. Rechargez la page." className="px-5" />
             )}
             {calendar}
             {drag !== null && (
@@ -151,6 +154,9 @@ export function FavoritesColumn({
                             size="sm"
                             iconOnly
                             aria-label="Réglages"
+                            // Le curseur d'attente seul, comme « Retour à la journée » : la roue
+                            // d'un bouton occupé ne tient pas à côté de l'engrenage.
+                            aria-busy={settingsBusy || undefined}
                             className="ml-auto text-ink-3"
                             onClick={onSettings}
                         >
@@ -165,19 +171,23 @@ export function FavoritesColumn({
 }
 
 /**
- * La liste qui défile quand elle déborde, avec un fondu de --s-6 en bas tant qu'il
- * reste à voir.
+ * La liste qui défile quand elle déborde, avec un fondu de --s-6 en haut tant qu'il y a
+ * des cartes au-dessus, et en bas tant qu'il en reste à voir.
  */
 function FadingList({ listRef, children }: { listRef: RefObject<HTMLUListElement | null>; children: ReactNode }) {
-    const [more, setMore] = useState(false);
+    const [above, setAbove] = useState(false);
+    const [below, setBelow] = useState(false);
 
     useEffect(() => {
         const element = listRef.current;
         if (element === null) {
             return;
         }
+        // Un pixel d'arrondi ne compte pas, en haut comme en bas : des cartes de 61,6 px
+        // débordent parfois d'autant sans rien cacher.
         const measure = () => {
-            setMore(element.scrollTop + element.clientHeight < element.scrollHeight - 1);
+            setAbove(element.scrollTop > 1);
+            setBelow(element.scrollTop + element.clientHeight < element.scrollHeight - 1);
         };
         // La liste et chaque carte se mesurent ; une carte ajoutée ou retirée aussi.
         const sizes = new ResizeObserver(measure);
@@ -205,7 +215,7 @@ function FadingList({ listRef, children }: { listRef: RefObject<HTMLUListElement
         <ul
             ref={listRef}
             aria-label="Favoris"
-            className={`favorites-scroll flex min-h-0 flex-col gap-1 overflow-y-auto px-4 py-1 ${more ? 'favorites-fade' : ''}`}
+            className={`favorites-scroll flex min-h-0 flex-col gap-1 overflow-y-auto px-4 py-1 ${above ? 'favorites-fade-top' : ''} ${below ? 'favorites-fade-bottom' : ''}`}
         >
             {children}
         </ul>

@@ -50,10 +50,10 @@ services:
         watch ./.env.dev
         watch ./vendor/composer/installed.json
         watch ./public/build/entrypoints.json
-      # L'autorité qui a signé le certificat du Jira simulé : celle de Caddy,
-      # partagée par les deux services. Le Jira de l'utilisateur, lui, a un vrai
-      # certificat, et cette variable n'existe pas chez lui.
-      JIRA_CA_FILE: /data/caddy/pki/authorities/local/root.crt
+      # L'autorité qui a signé le certificat du Jira simulé : la sienne
+      # (dev/jira/Caddyfile), dans le volume que les deux services partagent. Le Jira
+      # de l'utilisateur, lui, a un vrai certificat, et cette variable n'existe pas chez lui.
+      JIRA_CA_FILE: /data/caddy/pki/authorities/jira/root.crt
 
   # Le Jira simulé (dev/jira) : un service à part, comme un vrai Jira, joint en
   # HTTPS comme un vrai Jira. Il garde ce qu'il reçoit dans var/jira/, et se lit
@@ -70,15 +70,14 @@ services:
       - .:/app
       - caddy_data:/data
       - caddy_config:/config
-    environment:
-      SERVER_NAME: "https://jira, https://localhost:8444"
     command: ["frankenphp", "run", "--config", "/app/dev/jira/Caddyfile"]
 
   # Les fichiers du navigateur, recompilés dès qu'ils changent. Node vit ici, pas
-  # dans l'image PHP. Debian plutôt qu'Alpine : les modules natifs qu'il installe
-  # servent aussi au conteneur de Playwright, qui est un Ubuntu.
+  # dans l'image PHP : son image est l'étage « node » du Dockerfile, qui le fige.
   node:
-    image: node@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446
+    build:
+      context: .
+      target: node
     container_name: daytrack-v2-node
     working_dir: /app
     volumes:

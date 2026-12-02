@@ -1,15 +1,12 @@
-import { type RefObject, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
-import { Button } from '../components/Button';
-import { CopyCommandsButton, CopyCommandsStatus, useCopyCommands } from '../components/CopyCommands';
+import { CopyCommandsWindow } from '../components/CopyCommands';
 import { ExternalLink } from '../components/ExternalLink';
 import { DownloadIcon } from '../components/icons';
-import { Popover } from '../components/Popover';
-import { tokenPixels } from '../components/tokenPixels';
 import { useReturns } from '../useReturns';
 import { httpVersionApi, notesUrl, type VersionApi } from './versionApi';
 
-const COMMANDS = 'docker compose pull\ndocker compose up -d';
+const COMMANDS = 'docker compose pull\ndocker compose up -d --wait';
 const defaultApi = httpVersionApi();
 
 /**
@@ -28,9 +25,6 @@ export function ColumnVersion({
     const [available, setAvailable] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
-    // Un appui sur le bouton, fenêtre ouverte, compte comme un clic à côté et la ferme : le
-    // clic qui suit ne doit pas la rouvrir.
-    const closedByPressRef = useRef(false);
 
     const onAnswer = useEffectEvent((version: string | null) => {
         // La fenêtre part avec son bouton, et ne revient pas toute seule avec lui. Le curseur
@@ -69,89 +63,40 @@ export function ColumnVersion({
                         aria-expanded={open}
                         aria-label={`Nouvelle version disponible, ${available}`}
                         className="inline-flex h-pill flex-none cursor-pointer items-center gap-1 rounded-pill border border-line-strong bg-bg-raise px-2 text-xs font-semibold whitespace-nowrap text-ink transition-colors hover:bg-bg-hover aria-expanded:border-bg-press aria-expanded:bg-bg-press"
-                        onPointerDown={() => {
-                            closedByPressRef.current = open;
-                        }}
-                        onClick={(event) => {
-                            // Au clavier, il n'y a pas eu d'appui.
+                        onClick={() => {
                             if (open) {
                                 setOpen(false);
-                            } else if (event.detail === 0 || !closedByPressRef.current) {
+                            } else {
                                 void beforeOpen().then(setOpen);
                             }
-                            closedByPressRef.current = false;
                         }}
                     >
                         <DownloadIcon />
                         Nouvelle version
                     </button>
-                    <UpdateWindow
+                    <CopyCommandsWindow
                         open={open}
-                        version={available}
                         anchor={buttonRef}
+                        side="top"
+                        align="start"
+                        title={`DayTrack ${available} est disponible`}
+                        commands={COMMANDS}
+                        intro={
+                            <p className="text-sm text-ink-2">
+                                Pour mettre à jour, lancez ces deux commandes dans le dossier de DayTrack, sur la
+                                machine qui l&apos;héberge. Rechargez ensuite cette page.
+                            </p>
+                        }
                         onClose={() => {
                             setOpen(false);
                         }}
-                    />
+                    >
+                        <span className="update-notes text-sm">
+                            <ExternalLink href={notesUrl(available)} label={`Voir les nouveautés de la ${available}`} />
+                        </span>
+                    </CopyCommandsWindow>
                 </>
             )}
         </>
-    );
-}
-
-/** La fenêtre de la nouvelle version : ce qu'il faut lancer, et ce qu'elle apporte. */
-function UpdateWindow({
-    open,
-    version,
-    anchor,
-    onClose,
-}: {
-    open: boolean;
-    version: string;
-    anchor: RefObject<HTMLButtonElement | null>;
-    onClose: () => void;
-}) {
-    const { copy, run, reset } = useCopyCommands(COMMANDS);
-    const laterRef = useRef<HTMLButtonElement>(null);
-
-    const close = () => {
-        reset();
-        onClose();
-    };
-
-    return (
-        <Popover
-            open={open}
-            anchor={anchor}
-            side="top"
-            align="start"
-            sideOffset={tokenPixels('--s-2')}
-            width="pop-md"
-            title={`DayTrack ${version} est disponible`}
-            onCancel={close}
-            onOutside={close}
-            initialFocus={laterRef}
-            returnFocus={() => anchor.current?.focus()}
-            footerEnd={
-                <>
-                    <Button ref={laterRef} size="sm" onClick={close}>
-                        Plus tard
-                    </Button>
-                    <CopyCommandsButton copy={copy} onCopy={run} />
-                </>
-            }
-        >
-            <p className="text-sm text-ink-2">
-                Pour mettre à jour, lancez ces deux commandes dans le dossier de DayTrack, sur la machine qui
-                l&apos;héberge. Rechargez ensuite cette page.
-            </p>
-            <pre className="rounded-2 border border-line bg-bg-sel p-3 font-mono text-sm text-ink select-all">
-                {COMMANDS}
-            </pre>
-            <CopyCommandsStatus copy={copy} />
-            <span className="update-notes text-sm">
-                <ExternalLink href={notesUrl(version)} label={`Voir les nouveautés de la ${version}`} />
-            </span>
-        </Popover>
     );
 }

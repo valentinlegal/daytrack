@@ -71,6 +71,21 @@ describe('Button', () => {
         expect(onClick).not.toHaveBeenCalled();
     });
 
+    it('occupé, montre sa roue, le dit au lecteur d’écran, et ignore le clic', () => {
+        const onClick = vi.fn();
+        const button = render(
+            <Button busy onClick={onClick}>
+                Tester la connexion
+            </Button>,
+        );
+
+        button.click();
+
+        expect(button.querySelector('.spin')).not.toBeNull();
+        expect(button.getAttribute('aria-busy')).toBe('true');
+        expect(onClick).not.toHaveBeenCalled();
+    });
+
     it('garde le libellé accessible d’un bouton d’icône', () => {
         const button = render(<Button iconOnly variant="ghost" aria-label="Réglages" />);
 

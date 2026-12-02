@@ -3,18 +3,20 @@ import { type RefObject, useEffect, useEffectEvent, useId, useRef, useState } fr
 import { Button } from '../components/Button';
 import { FieldWarning, GeneralError } from '../components/Field';
 import { UNSAVED } from '../serverApi';
+import { UNREAD } from '../settings/settingsEditor';
 import { SettingsSection } from '../settings/SettingsSection';
 import type { CheckResult, JiraApi, JiraConnection, TokenRefusal } from './jiraApi';
 import { isTokenRefusal, TOKEN_EXPIRED } from './jiraStatus';
 import {
     ConnectedText,
     fieldErrorsOf,
-    firstRefused,
     type JiraField,
     type JiraFieldErrors,
     JiraFields,
     NO_FIELD_ERRORS,
+    useJiraForm,
 } from './JiraFields';
+import { SCOPES } from './TokenHelp';
 
 /**
  * Le jeton enregistré ne revient jamais au navigateur : son champ montre seize points,
@@ -25,13 +27,22 @@ const STORED_TOKEN = '0'.repeat(16);
 /** Ce que Jira reproche au jeton enregistré, sous son champ (src/Controller/Api/JiraController.php). */
 const STORED_TOKEN_REFUSALS: Record<TokenRefusal, string> = {
     refused: `${TOKEN_EXPIRED} Créez-en un nouveau, puis collez-le ici.`,
-    missing_scope:
-        'Il manque à ce jeton un périmètre dont DayTrack a besoin. Créez-en un nouveau avec read:jira-work, write:jira-work et read:jira-user.',
+    missing_scope: `Il manque à ce jeton un périmètre dont DayTrack a besoin. Créez-en un nouveau avec ${SCOPES.slice(0, -1).join(', ')} et ${SCOPES.at(-1) ?? ''}.`,
 };
 
 /** Les champs d'une connexion enregistrée : le jeton n'y est que seize points. */
 function valuesOf(connection: JiraConnection | null): Record<JiraField, string> {
     return { site: connection?.site ?? '', email: connection?.email ?? '', token: STORED_TOKEN };
+}
+
+/** Le jeton qui part : celui qu'on a tapé, ou null pour garder l'enregistré. */
+function typedToken(values: Readonly<Record<JiraField, string>>, tokenTyped: boolean): string | null {
+    return tokenTyped && values.token !== '' ? values.token : null;
+}
+
+/** Ce qui est dans les champs diffère de ce qui est enregistré : un jeton vidé ne change rien. */
+function differs(saved: JiraConnection, values: Readonly<Record<JiraField, string>>, tokenTyped: boolean): boolean {
+    return values.site !== saved.site || values.email !== saved.email || typedToken(values, tokenTyped) !== null;
 }
 
 /** Ce que Jira reproche au jeton enregistré, sous son champ. */
@@ -50,6 +61,8 @@ export interface JiraPending {
     readonly settled: () => Promise<JiraOutcome>;
     /** Ce qui est dans les champs diffère de ce qui est enregistré. */
     readonly modified: () => boolean;
+    /** Teste et enregistre ce qui est dans les champs, comme « Enregistrer ». */
+    readonly save: () => void;
     /**
      * Quelqu'un veut quitter la page : faux si rien ne l'en empêche, sinon la section le dit.
      * Le curseur va sur « Enregistrer », sauf quand un refus vient de le poser sur son champ.
@@ -64,7 +77,9 @@ export interface JiraPending {
  * la première image. Le jeton se vérifie ensuite : la ligne d'état dit le compte, ou le
  * champ du jeton dit ce que Jira lui reproche. « Enregistrer » ne sert que si quelque
  * chose a changé ; il teste avant de garder, et un refus laisse l'ancienne connexion en
- * place. Ce qui n'est pas enregistré retient sur la page, qui le dit ici.
+ * place. Ce qui n'est pas enregistré retient sur la page, qui le dit ici. Les champs
+ * restent modifiables pendant l'enregistrement : sa réponse vaut pour ce qui est parti,
+ * et ce qu'on a tapé entre-temps reste, à enregistrer à son tour.
  */
 export function JiraSection({
     api,
@@ -88,10 +103,13 @@ export function JiraSection({
     onLinked: (connection: JiraConnection) => void;
 }) {
     const [saved, setSaved] = useState<JiraConnection | null>(stored);
-    const [values, setValues] = useState<Record<JiraField, string>>(() => valuesOf(stored));
+    const { values, setValues, errors, setErrors, refs, refuse } = useJiraForm(
+        () => valuesOf(stored),
+        () => errorsOf(stored),
+        focusToken && stored !== null ? 'token' : null,
+    );
     const [tokenTyped, setTokenTyped] = useState(false);
-    const [errors, setErrors] = useState<JiraFieldErrors>(() => errorsOf(stored));
-    const [general, setGeneral] = useState<string | null>(unread ? UNSAVED : null);
+    const [general, setGeneral] = useState<string | null>(unread ? UNREAD : null);
     // Le compte que Jira a confirmé pour ce qui est enregistré.
     const [account, setAccount] = useState<string | null>(null);
     // La ligne d'état se tait tant que les champs parlent d'autre chose que de ce compte :
@@ -109,12 +127,8 @@ export function JiraSection({
     const leaveId = useId();
     const leaveRef = useRef<HTMLDivElement>(null);
     const saveRef = useRef<HTMLButtonElement>(null);
-    const siteRef = useRef<HTMLInputElement>(null);
-    const emailRef = useRef<HTMLInputElement>(null);
-    const tokenRef = useRef<HTMLInputElement>(null);
-    const [focusAt, setFocusAt] = useState<{ field: JiraField | 'save' } | null>(() =>
-        focusToken && stored !== null ? { field: 'token' } : null,
-    );
+    // Chaque demande compte : « Enregistrer » reprend le curseur même s'il l'a déjà eu.
+    const [saveFocus, setSaveFocus] = useState(0);
 
     /**
      * La connexion enregistrée, telle qu'elle est désormais : l'ancien jeton reste.
@@ -191,51 +205,25 @@ export function JiraSection({
         };
     }, [api]);
 
-    // Le curseur va où il faut : le jeton depuis le bandeau, le premier refusé, ou
-    // « Enregistrer » quand la page retient. Là, le message et les boutons se montrent, d'un
-    // coup : la page a pu défiler loin de la section.
+    // Le curseur va sur « Enregistrer » quand la page retient. Là, le message et les boutons
+    // se montrent, d'un coup : la page a pu défiler loin de la section.
     useEffect(() => {
-        if (focusAt === null) {
-            return;
-        }
-        if (focusAt.field !== 'save') {
-            ({ site: siteRef, email: emailRef, token: tokenRef })[focusAt.field].current?.focus();
-        } else {
+        if (saveFocus > 0) {
             // Sans quoi le navigateur centrerait le bouton dans la fenêtre.
             saveRef.current?.focus({ preventScroll: true });
             leaveRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
             saveRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         }
-    }, [focusAt]);
+    }, [saveFocus]);
 
-    const token = tokenTyped && values.token !== '' ? values.token : null;
-    const changed = saved !== null && (values.site !== saved.site || values.email !== saved.email || token !== null);
+    const token = typedToken(values, tokenTyped);
+    const changed = saved !== null && differs(saved, values, tokenTyped);
 
     // Lu entre un enregistrement réussi et son rendu : la page peut déjà partir.
     const changedRef = useRef(changed);
-
-    useEffect(() => {
-        changedRef.current = changed;
-        pendingRef.current = {
-            settled: () => savingRef.current ?? Promise.resolve('none'),
-            modified: () => changedRef.current,
-            retain: (outcome) => {
-                if (!changedRef.current) {
-                    return false;
-                }
-                setLeaveAsked(true);
-                if (outcome !== 'refused') {
-                    setFocusAt({ field: 'save' });
-                }
-
-                return true;
-            },
-        };
-
-        return () => {
-            pendingRef.current = null;
-        };
-    });
+    // Ce que montrent les champs, relu par la réponse d'un enregistrement : on a pu y taper
+    // pendant qu'elle attendait.
+    const fieldsRef = useRef({ values, tokenTyped });
 
     /** Revenue à ce qui est enregistré, la section en reprend tout l'état. */
     const backToSaved = (connection: JiraConnection) => {
@@ -251,7 +239,7 @@ export function JiraSection({
         const typed = tokenTyped || field === 'token';
         setValues(next);
         setTokenTyped(typed);
-        if (saved !== null && next.site === saved.site && next.email === saved.email && (!typed || next.token === '')) {
+        if (saved !== null && !differs(saved, next, typed)) {
             backToSaved(saved);
         } else {
             editedRef.current = true;
@@ -267,28 +255,47 @@ export function JiraSection({
         setValues(valuesOf(saved));
         setTokenTyped(false);
         backToSaved(saved);
-        setFocusAt({ field: 'save' });
+        setSaveFocus((count) => count + 1);
     };
 
     const send = async (): Promise<JiraOutcome> => {
         try {
             const result = await api.link({ site: values.site, email: values.email, token });
+            const now = fieldsRef.current;
             if (result.status === 'linked') {
+                const { connection } = result;
                 linkedRef.current = true;
-                changedRef.current = false;
-                show(result.connection, true);
-                onLinked(result.connection);
+                // Un champ qui montre encore ce qui est parti prend ce qu'en garde le serveur, et
+                // le jeton ses seize points ; ce qu'on a tapé entre-temps reste, un jeton vidé aussi.
+                const tokenStays = now.tokenTyped && now.values.token !== token;
+                const shown = {
+                    site: now.values.site === values.site ? connection.site : now.values.site,
+                    email: now.values.email === values.email ? connection.email : now.values.email,
+                    token: tokenStays ? now.values.token : STORED_TOKEN,
+                };
+                const kept = differs(connection, shown, tokenStays);
+                changedRef.current = kept;
+                show(connection, true);
+                setValues(shown);
+                setTokenTyped(tokenStays);
+                // La ligne d'état attend qu'on revienne à l'enregistré, et la page qu'on quitte le retient.
+                setWithheld(kept);
+                onLinked(connection);
 
                 return 'linked';
             }
-            const refused = fieldErrorsOf(result.violations);
-            setErrors(refused);
+            // Le refus parle de ce qui est parti : si ce qui partirait a changé entre-temps, il ne
+            // se dit pas, et le curseur reste où l'on tape, comme après un enregistrement sans réponse.
+            if (
+                now.values.site !== values.site ||
+                now.values.email !== values.email ||
+                typedToken(now.values, now.tokenTyped) !== token
+            ) {
+                return 'failed';
+            }
+            refuse(fieldErrorsOf(result.violations));
             setWithheld(true);
             setReserving(false);
-            const field = firstRefused(refused);
-            if (field !== null) {
-                setFocusAt({ field });
-            }
 
             return 'refused';
         } catch {
@@ -310,6 +317,31 @@ export function JiraSection({
         });
     };
 
+    useEffect(() => {
+        changedRef.current = changed;
+        fieldsRef.current = { values, tokenTyped };
+        pendingRef.current = {
+            settled: () => savingRef.current ?? Promise.resolve('none'),
+            modified: () => changedRef.current,
+            save,
+            retain: (outcome) => {
+                if (!changedRef.current) {
+                    return false;
+                }
+                setLeaveAsked(true);
+                if (outcome !== 'refused') {
+                    setSaveFocus((count) => count + 1);
+                }
+
+                return true;
+            },
+        };
+
+        return () => {
+            pendingRef.current = null;
+        };
+    });
+
     const leaving = leaveAsked && changed;
 
     return (
@@ -330,10 +362,7 @@ export function JiraSection({
                 <JiraFields
                     values={values}
                     errors={errors}
-                    siteRef={siteRef}
-                    emailRef={emailRef}
-                    tokenRef={tokenRef}
-                    readOnly={sending}
+                    {...refs}
                     onTokenFocus={(event) => {
                         // Un collage remplace le jeton tout entier.
                         event.target.select();

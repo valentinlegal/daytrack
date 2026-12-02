@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
     type Address,
@@ -28,6 +28,7 @@ import { TokenBanner } from './jira/TokenBanner';
 import { WelcomeScreen } from './jira/WelcomeScreen';
 import { httpSettingsApi } from './settings/settingsApi';
 import { SettingsScreen } from './settings/SettingsScreen';
+import { useStore } from './useStore';
 import { LeftOutBanner } from './v1/LeftOutBanner';
 import { type OldCompose, OldComposeBanner } from './v1/OldComposeBanner';
 import { hasLeftOut, NOTHING_LEFT_OUT, type V1LeftOut } from './v1/v1ImportApi';
@@ -76,8 +77,7 @@ export function App({ config }: { config: AppConfig }) {
     const storage = useMemo(() => tabStorage(window), []);
     const memory = useMemo(() => screenMemory(storage), [storage]);
     const favorites = useMemo(() => new FavoriteList(httpFavoritesApi(undefined, learn)), [learn]);
-    const subscribe = useCallback((listener: () => void) => status.subscribe(listener), [status]);
-    const jira = useSyncExternalStore(subscribe, () => status.current());
+    const jira = useStore(status);
     const [screen, setScreen] = useState<Screen>(() =>
         config.screen === 'settings'
             ? { name: 'settings', back: memory.settingsBack() ?? config.day.date, token: false }
@@ -98,10 +98,11 @@ export function App({ config }: { config: AppConfig }) {
     const [v1LeftOut, setV1LeftOut] = useState(config.v1LeftOut);
     // Un envoi part de la journée : le bandeau passe sous le voile avec elle.
     const [sendingDay, setSendingDay] = useState(false);
-    // Ce qui enregistre les fenêtres ouvertes de la journée avant de la quitter.
+    // Ce qui enregistre la journée avant de la quitter : ses fenêtres ouvertes, puis ce qui part encore.
     const leaveDayRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
     // Ce que la journée fait des flèches du navigateur, tant qu'elle est affichée.
     const dayArrowsRef = useRef<((address: Address) => void) | null>(null);
+    const dayFocusRef = useRef<(() => void) | null>(null);
     // Ce qui enregistre les réglages avant de revenir à la journée par la flèche du navigateur.
     const leaveSettingsRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
 
@@ -122,9 +123,9 @@ export function App({ config }: { config: AppConfig }) {
 
     /**
      * Le bouton Réglages, ou « Mettre à jour le jeton » : les réglages s'ouvrent sur le jour
-     * affiché, que l'adresse dit toujours. Les fenêtres ouvertes s'enregistrent d'abord,
-     * comme avant de changer de jour : refusée, une fenêtre reste ouverte avec son message,
-     * et la journée aussi. La flèche du navigateur fait de même (useDayNavigation).
+     * affiché, que l'adresse dit toujours. Les fenêtres ouvertes s'enregistrent d'abord, puis
+     * ce qui part encore (useLeaveDay) : refusé, on reste sur la journée, qui dit pourquoi. La
+     * flèche du navigateur fait de même (useDayNavigation).
      */
     const openSettings = (token: boolean) => {
         void leaveDayRef.current().then((left) => {
@@ -215,6 +216,9 @@ export function App({ config }: { config: AppConfig }) {
                                 <LeftOutBanner
                                     leftOut={v1LeftOut}
                                     onSeen={() => {
+                                        // Le bouton part avec son bandeau : le curseur va à la journée,
+                                        // plutôt que de se perdre.
+                                        dayFocusRef.current?.();
                                         setV1LeftOut(NOTHING_LEFT_OUT);
                                     }}
                                 />
@@ -232,6 +236,7 @@ export function App({ config }: { config: AppConfig }) {
                                 favorites={favorites}
                                 leaveRef={leaveDayRef}
                                 arrowsRef={dayArrowsRef}
+                                focusRef={dayFocusRef}
                                 readHabitual={readHabitual}
                                 onSettings={() => {
                                     openSettings(false);

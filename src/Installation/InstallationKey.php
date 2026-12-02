@@ -61,13 +61,14 @@ final readonly class InstallationKey
 
     /**
      * Écrite à côté puis liée à sa place : deux requêtes qui la créent en même temps
-     * n'en gardent qu'une, et aucune ne lit un fichier à moitié écrit.
+     * n'en gardent qu'une, et aucune ne lit un fichier à moitié écrit. Le dossier aussi
+     * peut naître d'une autre requête entre les deux tests : seul le second en juge.
      */
     private function create(): void
     {
         $directory = \dirname($this->path);
 
-        if (!is_dir($directory) && !mkdir($directory, 0o700, true) && !is_dir($directory)) {
+        if (!is_dir($directory) && !@mkdir($directory, 0o700, true) && !is_dir($directory)) {
             throw new \RuntimeException(\sprintf('Le dossier %s ne peut pas être créé.', $directory));
         }
 

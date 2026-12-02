@@ -30,7 +30,7 @@ class IssueType
     public private(set) Uuid $id;
 
     /** Le Jira qui l'a décrit (JiraConnection::$instance). */
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: JiraConnection::TEXT_MAX)]
     public private(set) string $instance;
 
     #[ORM\Column(length: 50)]

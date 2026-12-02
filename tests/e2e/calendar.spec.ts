@@ -8,6 +8,7 @@ import {
     doubleClickSlot,
     dragSlots,
     expectGridMatchesBase,
+    favoriteCard,
     figures,
     lane,
     message,
@@ -91,10 +92,6 @@ async function expectNoTooltip(page: Page, button: Locator, name: string, before
 
 function title(page: Page): Locator {
     return page.getByRole('heading', { level: 1 });
-}
-
-function favoriteCard(page: Page, ticket: string): Locator {
-    return page.locator('[data-favorite]').filter({ hasText: ticket });
 }
 
 /**
@@ -246,7 +243,7 @@ test.describe('le mois', () => {
     test('un clic ouvre le jour, du mois ou d’à côté ; ses flèches parcourent les mois sans changer de jour', async ({
         page,
     }) => {
-        // Aujourd'hui le mercredi 15 janvier : jusqu'au vendredi 14 février, les jours s'ouvrent.
+        // Aujourd'hui le mercredi 15 janvier : jusqu'au vendredi 28 février, les jours s'ouvrent.
         await freezeTime(page, '2025-01-15', '10:00');
         await page.goto('/2025-01-15');
         await expect(monthTitle(page)).toHaveText('Janvier 2025');
@@ -282,8 +279,8 @@ test.describe('le mois', () => {
         await expect(page).toHaveURL('/2025-01-31');
         await expect(monthTitle(page)).toHaveText('Janvier 2025');
 
-        // Tout mars est au-delà des trente jours qui s'ouvrent : « Mois suivant » s'éteint
-        // en février, et un jour au-delà du 14 ne s'ouvre pas.
+        // Tout mars est au-delà du mois suivant : « Mois suivant » s'éteint en février, et le
+        // 1er mars, sur sa dernière ligne, ne s'ouvre pas.
         const nextMonth = page.getByRole('button', { name: 'Mois suivant' });
         await expect(await tooltipOf(page, nextMonth)).toHaveText('Février 2025');
         await nextMonth.click();
@@ -293,13 +290,13 @@ test.describe('le mois', () => {
         // « force » : Playwright refuse de cliquer un bouton indisponible.
         await nextMonth.click({ force: true });
         await expect(monthTitle(page)).toHaveText('Février 2025');
-        await expect(cell(page, '2025-02-14')).not.toHaveAttribute('aria-disabled');
-        await expect(cell(page, '2025-02-15')).toHaveAttribute('aria-disabled', 'true');
-        await cell(page, '2025-02-15').click({ force: true });
+        await expect(cell(page, '2025-02-28')).not.toHaveAttribute('aria-disabled');
+        await expect(cell(page, '2025-03-01')).toHaveAttribute('aria-disabled', 'true');
+        await cell(page, '2025-03-01').click({ force: true });
         await expect(page).toHaveURL('/2025-01-31');
-        await cell(page, '2025-02-14').click();
-        await expect(page).toHaveURL('/2025-02-14');
-        await expect(title(page)).toHaveText('Vendredi 14 février 2025');
+        await cell(page, '2025-02-28').click();
+        await expect(page).toHaveURL('/2025-02-28');
+        await expect(title(page)).toHaveText('Vendredi 28 février 2025');
 
         await page.getByRole('button', { name: "Aujourd'hui", exact: true }).click();
         await expect(page).toHaveURL('/2025-01-15');
@@ -349,21 +346,22 @@ test.describe('le mois', () => {
         // Rien ne s'est ouvert en chemin.
         await expect(page).toHaveURL('/2025-01-22');
 
-        // Le curseur s'arrête au dernier jour qui s'ouvre, le 14 février, comme « Mois suivant ».
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.press('ArrowDown');
-        await expect(cell(page, '2025-02-14')).toBeFocused();
+        // Le curseur s'arrête au dernier jour qui s'ouvre, le 28 février, comme « Mois suivant ».
+        for (let week = 0; week < 4; week += 1) {
+            await page.keyboard.press('ArrowDown');
+        }
+        await expect(cell(page, '2025-02-28')).toBeFocused();
         await page.keyboard.press('PageDown');
         await expect(monthTitle(page)).toHaveText('Février 2025');
-        await expect(cell(page, '2025-02-14')).toBeFocused();
+        await expect(cell(page, '2025-02-28')).toBeFocused();
         await expect(page).toHaveURL('/2025-01-22');
 
         await page.keyboard.press('Home');
         await page.keyboard.press('Enter');
-        await expect(page).toHaveURL('/2025-02-10');
-        await expect(title(page)).toHaveText('Lundi 10 février 2025');
-        await expect(cell(page, '2025-02-10')).toHaveAccessibleName(/^10 février, jour affiché/);
-        await expect(cell(page, '2025-02-10')).toBeFocused();
+        await expect(page).toHaveURL('/2025-02-24');
+        await expect(title(page)).toHaveText('Lundi 24 février 2025');
+        await expect(cell(page, '2025-02-24')).toHaveAccessibleName(/^24 février, jour affiché/);
+        await expect(cell(page, '2025-02-24')).toBeFocused();
     });
 
     test('Page suivante et précédente changent toujours de mois, même vers un jour visible à côté', async ({
@@ -549,12 +547,11 @@ test.describe('le mois', () => {
         await expect(monthTitle(page)).toHaveText('Février 2025');
         await page.getByRole('button', { name: 'Mois précédent' }).click();
         await cell(page, '2025-01-13').focus();
-        // Page suivante s'arrête au 14 février, le dernier jour qui s'ouvre ; Page précédente
-        // revient au 14 janvier.
+        // Page suivante passe au 21 février, Page précédente revient au 21 janvier.
         for (const key of ['ArrowRight', 'ArrowDown', 'PageDown', 'PageUp', 'Enter']) {
             await page.keyboard.press(key);
         }
-        await expect(page).toHaveURL('/2025-01-14');
+        await expect(page).toHaveURL('/2025-01-21');
         await expect(figures(page)).toBeVisible();
 
         expect(describedWrites(writes)).toEqual([]);
@@ -565,53 +562,53 @@ test.describe('les flèches de la barre', () => {
     test('sautent le week-end dans les deux sens, aussi depuis un samedi ouvert par le calendrier', async ({
         page,
     }) => {
-        // Aujourd'hui le jeudi 16 janvier : le samedi 15 février est le dernier jour qui s'ouvre.
-        await freezeTime(page, '2025-01-16', '10:00');
-        await page.goto('/2025-02-07');
+        // Aujourd'hui le jeudi 17 avril : le samedi 31 mai est le dernier jour qui s'ouvre.
+        await freezeTime(page, '2025-04-17', '10:00');
+        await page.goto('/2025-05-09');
         const next = page.getByRole('button', { name: 'Jour suivant' });
         const previous = page.getByRole('button', { name: 'Jour précédent' });
 
         // Leur infobulle dit où elles mènent : le lundi, par-dessus le week-end.
-        await expect(await tooltipOf(page, next)).toHaveText('Lundi 10 février');
+        await expect(await tooltipOf(page, next)).toHaveText('Lundi 12 mai');
         await expect(next).toHaveAccessibleName('Jour suivant');
-        await expect(next).toHaveAccessibleDescription('Lundi 10 février');
+        await expect(next).toHaveAccessibleDescription('Lundi 12 mai');
         await next.click();
-        await expect(page).toHaveURL('/2025-02-10');
-        await expect(title(page)).toHaveText('Lundi 10 février 2025');
+        await expect(page).toHaveURL('/2025-05-12');
+        await expect(title(page)).toHaveText('Lundi 12 mai 2025');
         await previous.click();
-        await expect(page).toHaveURL('/2025-02-07');
-        await expect(await tooltipOf(page, previous)).toHaveText('Jeudi 6 février');
+        await expect(page).toHaveURL('/2025-05-09');
+        await expect(await tooltipOf(page, previous)).toHaveText('Jeudi 8 mai');
 
         // Au clavier.
         await next.focus();
         await page.keyboard.press('Enter');
-        await expect(page).toHaveURL('/2025-02-10');
+        await expect(page).toHaveURL('/2025-05-12');
         await previous.focus();
         await page.keyboard.press('Space');
-        await expect(page).toHaveURL('/2025-02-07');
+        await expect(page).toHaveURL('/2025-05-09');
 
         // Un samedi, un dimanche ouverts par le calendrier : les flèches en repartent vers
         // le jour travaillé le plus proche.
-        await cell(page, '2025-02-08').click();
-        await expect(title(page)).toHaveText('Samedi 8 février 2025');
+        await cell(page, '2025-05-10').click();
+        await expect(title(page)).toHaveText('Samedi 10 mai 2025');
         await next.click();
-        await expect(page).toHaveURL('/2025-02-10');
-        await cell(page, '2025-02-09').click();
-        await expect(title(page)).toHaveText('Dimanche 9 février 2025');
+        await expect(page).toHaveURL('/2025-05-12');
+        await cell(page, '2025-05-11').click();
+        await expect(title(page)).toHaveText('Dimanche 11 mai 2025');
         await previous.click();
-        await expect(page).toHaveURL('/2025-02-07');
+        await expect(page).toHaveURL('/2025-05-09');
 
-        // Le vendredi 14, le jour travaillé suivant est au-delà des trente jours : « Jour
+        // Le vendredi 30, le jour travaillé suivant est au-delà du mois suivant : « Jour
         // suivant » s'éteint, même si le samedi s'ouvre encore par le calendrier.
-        await cell(page, '2025-02-14').click();
-        await expect(page).toHaveURL('/2025-02-14');
+        await cell(page, '2025-05-30').click();
+        await expect(page).toHaveURL('/2025-05-30');
         await expect(next).toHaveAttribute('aria-disabled', 'true');
         await expectNoTooltip(page, next, 'Jour suivant', previous);
-        await expect(await tooltipOf(page, previous)).toHaveText('Jeudi 13 février');
+        await expect(await tooltipOf(page, previous)).toHaveText('Jeudi 29 mai');
         await next.click({ force: true });
-        await expect(page).toHaveURL('/2025-02-14');
-        await cell(page, '2025-02-15').click();
-        await expect(page).toHaveURL('/2025-02-15');
+        await expect(page).toHaveURL('/2025-05-30');
+        await cell(page, '2025-05-31').click();
+        await expect(page).toHaveURL('/2025-05-31');
     });
 
     test('ne sautent plus un samedi coché dans les réglages, qui ne se ferme plus', async ({ page, request }) => {

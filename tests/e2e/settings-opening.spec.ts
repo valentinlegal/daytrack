@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from './fixtures';
+import { connectedLine } from './jira';
 
 /**
  * La page Réglages à son ouverture : elle paraît d'un coup, remplie, et rien n'y bouge
@@ -14,10 +15,6 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 /** Un jour de parcours que les autres ne prennent pas : le 4 novembre 2024. */
 const DAY = '2024-11-04';
-
-function connectedLine(page: Page) {
-    return page.getByRole('status').filter({ hasText: 'Connecté à Jira en tant que' });
-}
 
 /**
  * Retient une réponse, le temps que la page ait déjà dessiné sans elle : la lecture des
@@ -124,7 +121,7 @@ test.describe('quand une lecture échoue', () => {
         await page.goto('/reglages');
 
         await expect(page.getByRole('heading', { name: 'Réglages', level: 1 })).toBeVisible();
-        await expect(page.getByText('Les réglages ne se lisent pas. Rechargez la page.')).toHaveCount(2);
+        await expect(page.getByText("DayTrack n'a pas pu afficher les réglages. Rechargez la page.")).toHaveCount(2);
         await expect(page.getByLabel('Adresse de Jira')).toHaveValue('https://jira');
         await expect(connectedLine(page)).toBeVisible();
     });
@@ -137,7 +134,7 @@ test.describe('quand une lecture échoue', () => {
 
         await expect(page.getByRole('heading', { name: 'Réglages', level: 1 })).toBeVisible();
         await expect(page.getByRole('form', { name: 'Connexion à Jira' }).getByRole('alert')).toHaveText(
-            "L'enregistrement n'a pas abouti. Réessayez.",
+            "DayTrack n'a pas pu afficher les réglages. Rechargez la page.",
         );
         await expect(page.getByLabel('Adresse de Jira')).toHaveValue('');
         await expect(page.getByRole('textbox', { name: 'Objectif habituel' })).toHaveValue('7h30');

@@ -1,4 +1,4 @@
-import { addDays, isDate, isoWeekday } from '../day/calendar';
+import { addDays, addMonths, isDate, isoWeekday, lastDayOf } from '../day/calendar';
 import type { QuarterChanges } from './changes';
 import { type Cell, type Grid, normalizeCell, sameContent, unlinked } from './grid';
 import { isRecord } from './json';
@@ -14,7 +14,7 @@ import * as Quarter from './quarter';
  */
 
 /** Comment une récurrence revient (src/Recurrence/RhythmKind.php). */
-export type RhythmKind = 'weekly' | 'monthly_weekday' | 'monthly_date';
+type RhythmKind = 'weekly' | 'monthly_weekday' | 'monthly_date';
 
 /** Le dernier jour de la semaine du mois. */
 export const LAST_WEEK = -1;
@@ -53,7 +53,7 @@ export interface TimedSchedule extends Schedule {
 }
 
 /** Ce qu'elle pose : un ticket et son commentaire, ou une pause. */
-export type RecurrenceContent =
+type RecurrenceContent =
     { readonly kind: 'work'; readonly ticket: string; readonly comment: string | null } | { readonly kind: 'pause' };
 
 /** Une récurrence telle que l'API la rend (src/Recurrence/RecurrenceView.php). */
@@ -227,7 +227,7 @@ export function fallsOn(schedule: Schedule, date: string): boolean {
  */
 export function dayIn(rhythm: Rhythm, month: string): string | null {
     const first = `${month}-01`;
-    const length = Number(addDays(addDays(first, 31).slice(0, 7) + '-01', -1).slice(8, 10));
+    const length = Number(lastDayOf(month).slice(8, 10));
     const weekday = rhythm.weekdays[0] ?? 1;
     let day: number | null;
     switch (rhythm.kind) {
@@ -287,7 +287,7 @@ export function firstClash(
         const [monthly, other] = a.rhythm.kind !== 'weekly' ? [a, b] : [b, a];
         const limit = addYears(base, MONTHLY_YEARS);
         to = to === null || to > limit ? limit : to;
-        for (let month = from.slice(0, 7); month <= to.slice(0, 7); month = nextMonth(month)) {
+        for (let month = from.slice(0, 7); month <= to.slice(0, 7); month = addMonths(month, 1)) {
             const day = dayIn(monthly.rhythm, month);
             if (day !== null && day >= from && day <= to && takes(monthly, day) && takes(other, day)) {
                 return day;
@@ -568,14 +568,6 @@ function monday(date: string): string {
 
 function pad(value: number): string {
     return String(value).padStart(2, '0');
-}
-
-/** Le mois suivant, « AAAA-MM ». */
-function nextMonth(month: string): string {
-    const year = Number(month.slice(0, 4));
-    const index = Number(month.slice(5, 7));
-
-    return index === 12 ? `${String(year + 1).padStart(4, '0')}-01` : `${month.slice(0, 4)}-${pad(index + 1)}`;
 }
 
 /** Le même jour, des années plus tard ; un 29 février sans 29 devient le 1er mars, comme le serveur. */

@@ -26,6 +26,12 @@ class JiraConnection
      */
     public const string UNCONFIRMED = '';
 
+    /** La longueur d'une adresse, d'un e-mail ou d'un nom gardés. */
+    public const int TEXT_MAX = 255;
+
+    /** La longueur d'un identifiant de compte Jira. */
+    public const int ACCOUNT_ID_MAX = 128;
+
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
     public private(set) Uuid $id;
@@ -35,11 +41,11 @@ class JiraConnection
     private int $single = 1;
 
     /** L'adresse que l'utilisateur voit et corrige : celle de son site, https://exemple.atlassian.net. */
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: self::TEXT_MAX)]
     public private(set) string $site;
 
     /** Où DayTrack appelle l'API : le site, ou la passerelle d'Atlassian pour un jeton à périmètres. */
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: self::TEXT_MAX)]
     public private(set) string $api;
 
     /**
@@ -47,20 +53,20 @@ class JiraConnection
      * jeton à périmètres change l'adresse de l'API, pas le Jira ; ses types (IssueType)
      * lui appartiennent.
      */
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: self::TEXT_MAX)]
     public private(set) string $instance;
 
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: self::TEXT_MAX)]
     public private(set) string $email;
 
     #[ORM\Column(type: Types::TEXT)]
     public private(set) string $encryptedToken;
 
     /** Le compte que le jeton représente : c'est à lui qu'appartiennent les heures que DayTrack remplace. */
-    #[ORM\Column(length: 128)]
+    #[ORM\Column(length: self::ACCOUNT_ID_MAX)]
     public private(set) string $accountId;
 
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(length: self::TEXT_MAX)]
     public private(set) string $accountName;
 
     /** Ce que Jira reproche au jeton enregistré depuis son dernier refus ; null tant qu'il l'accepte. */

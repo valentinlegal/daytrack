@@ -2,7 +2,7 @@ import { type RefObject, useRef, useState } from 'react';
 
 import type { OpenWindow } from './ObjectiveWindow';
 
-export interface ObjectiveWindowState {
+interface ObjectiveWindowState {
     /** Ouverte sur le jour affiché. */
     readonly open: boolean;
     /** L'écart qui aligne la fenêtre sur la date de la barre. */

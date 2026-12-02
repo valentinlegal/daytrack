@@ -3,10 +3,10 @@ import type { Settings, SettingsApi, SettingsResult } from './settingsApi';
 import type { Tint } from './tints';
 
 /** Ce que dit la page quand les réglages ne se lisent pas. */
-export const UNREAD = 'Les réglages ne se lisent pas. Rechargez la page.';
+export const UNREAD = "DayTrack n'a pas pu afficher les réglages. Rechargez la page.";
 
 /** Ce qu'un refus vise : l'endroit de la page où il se dit. */
-export type SettingsArea = 'objective' | 'days' | 'types';
+type SettingsArea = 'objective' | 'days' | 'types';
 
 export interface EditorSnapshot {
     /** Les réglages tels que la page les montre : ceux du serveur, et ce qui part ; null tant qu'ils ne sont pas lus. */
@@ -95,6 +95,16 @@ export class SettingsEditor {
         return new Promise((resolve) => {
             this.waiting.push(resolve);
         });
+    }
+
+    /**
+     * Attend que tout soit enregistré : vrai si rien ne se dit refusé, ni pas abouti, sous un
+     * contrôle de la page.
+     */
+    async saved(): Promise<boolean> {
+        await this.settled();
+
+        return Object.keys(this.errors).length === 0;
     }
 
     private change(change: Change): void {

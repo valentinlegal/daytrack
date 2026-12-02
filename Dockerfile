@@ -6,16 +6,21 @@
 # mbstring, ctype, iconv, OPcache — : la production n'en installe aucune, et pèse
 # ce que pèse cette base.
 #
-# Épinglée par empreinte, et non par l'étiquette mouvante « 1.13.4-php8.5-alpine » :
-# deux constructions à un mois d'écart donnent alors exactement le même PHP. Cette
-# empreinte se remonte volontairement, par un commit comme un autre. Elle est celle
-# de la liste multi-architecture : les deux architectures tirent la même version.
-FROM dunglas/frankenphp@sha256:974e767f7694964fdb23ead3172dd0a12cedefbd929fbe0db7f69a680663295d AS base
+# Épinglée par empreinte : deux constructions à un mois d'écart donnent alors exactement
+# le même PHP. L'étiquette, mouvante, n'est là que pour nommer la version : Docker tire
+# l'empreinte. Les deux se remontent ensemble, volontairement, par un commit comme un
+# autre. L'empreinte est celle de la liste multi-architecture : les deux architectures
+# tirent la même version.
+FROM dunglas/frankenphp:1.13.4-php8.5-alpine@sha256:974e767f7694964fdb23ead3172dd0a12cedefbd929fbe0db7f69a680663295d AS base
 
 WORKDIR /app
 
 COPY --link frankenphp/Caddyfile /etc/frankenphp/Caddyfile
 COPY --link frankenphp/conf.d/10-app.ini $PHP_INI_DIR/conf.d/
+
+# Le contrôle de FrankenPHP, à un essai par seconde au démarrage : sinon le premier attend 30 s, et
+# « up --wait » avec lui. Dans l'image publiée, Caddy ne démarre qu'une fois la base à jour.
+HEALTHCHECK --start-period=1m --start-interval=1s CMD curl -f http://localhost:2019/metrics || exit 1
 
 
 # Étage de développement : l'étage commun, plus le confort qui n'a rien à faire en
@@ -75,15 +80,20 @@ RUN composer dump-autoload --classmap-authoritative --no-dev \
  && php bin/console cache:warmup --no-interaction
 
 
+# Node, figé ici seul, comme PHP plus haut : le service « node » du développement
+# (compose.yaml) part de cet étage. Debian plutôt qu'Alpine : les modules natifs qu'il
+# installe servent aussi au conteneur de Playwright, qui est un Ubuntu, et ceux de la
+# compilation (Tailwind, Lightning CSS) sont les mêmes qu'en développement.
+FROM node:24.22.2-trixie@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS node
+
+
 # Les fichiers du navigateur, compilés à part : Node sert ici et ne va pas plus loin.
-# Debian plutôt qu'Alpine : c'est la même image que le développement, et les
-# modules natifs de la compilation (Tailwind, Lightning CSS) y sont les mêmes.
-FROM node@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS assets
+FROM node AS assets
 
 WORKDIR /app
 
-COPY --link package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+COPY --link package.json package-lock.json .npmrc ./
+RUN npm ci
 
 COPY --link webpack.config.js tsconfig.json postcss.config.js version.txt ./
 COPY --link assets/ assets/

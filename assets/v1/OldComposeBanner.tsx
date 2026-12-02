@@ -1,17 +1,7 @@
 import { useRef, useState } from 'react';
 
 import { AlertBanner } from '../components/AlertBanner';
-import { Button } from '../components/Button';
-import {
-    COMMANDS,
-    CopyCommandsButton,
-    CopyCommandsStatus,
-    type CopyWording,
-    LINES,
-    useCopyCommands,
-} from '../components/CopyCommands';
-import { Popover } from '../components/Popover';
-import { tokenPixels } from '../components/tokenPixels';
+import { COMMANDS, CopyCommandsWindow, type CopyWording, LINES } from '../components/CopyCommands';
 
 /** « -f » et « && » : une adresse qui ne répond pas ne remplace pas le fichier par une page d'erreur. */
 const DOWNLOAD = 'curl -fO https://raw.githubusercontent.com/valentinlegal/daytrack/main/docker-compose.yml';
@@ -37,7 +27,7 @@ const KINDS: Record<
         title: 'Remplacer docker-compose.yml',
         action: 'Voir comment le remplacer',
         detail: 'Il ouvre DayTrack au réseau, et votre jeton Jira peut y être en clair.',
-        copied: `${DOWNLOAD} &&\ndocker compose up -d`,
+        copied: `${DOWNLOAD} &&\ndocker compose up -d --wait`,
         wording: COMMANDS,
     },
     /**
@@ -79,14 +69,7 @@ const CODE = 'font-mono text-ink';
 export function OldComposeBanner({ kind }: { kind: OldCompose }) {
     const [open, setOpen] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
-    const laterRef = useRef<HTMLButtonElement>(null);
     const { title, action, detail, copied, wording } = KINDS[kind];
-    const { copy, run, reset } = useCopyCommands(copied);
-
-    const close = () => {
-        reset();
-        setOpen(false);
-    };
 
     return (
         <>
@@ -101,57 +84,46 @@ export function OldComposeBanner({ kind }: { kind: OldCompose }) {
             >
                 Votre fichier docker-compose.yml date de la v1.
             </AlertBanner>
-            <Popover
+            <CopyCommandsWindow
                 open={open}
                 anchor={buttonRef}
                 side="bottom"
                 align="end"
                 overRecap
-                sideOffset={tokenPixels('--s-2')}
-                width="pop-md"
                 title={title}
-                onCancel={close}
-                onOutside={close}
-                initialFocus={laterRef}
-                returnFocus={() => buttonRef.current?.focus()}
-                footerEnd={
+                commands={copied}
+                wording={wording}
+                // Chacune des deux lignes du proxy tient dans la largeur, et se lit mieux entière.
+                wrap={kind !== 'proxy'}
+                intro={
                     <>
-                        <Button ref={laterRef} size="sm" onClick={close}>
-                            Plus tard
-                        </Button>
-                        <CopyCommandsButton copy={copy} onCopy={run} wording={wording} />
+                        {kind === 'default' && (
+                            <p className="text-sm text-ink-2">
+                                Lancez ces commandes dans le dossier de DayTrack, sur la machine qui l&apos;héberge.
+                                Rechargez ensuite cette page.
+                            </p>
+                        )}
+                        {kind === 'custom' && (
+                            <p className="text-sm text-ink-2">
+                                Votre fichier avait été modifié. Ces commandes en gardent une copie,
+                                docker-compose.v1.yml, puis le remplacent. Lancez-les dans le dossier de DayTrack, sur
+                                la machine qui l&apos;héberge.
+                            </p>
+                        )}
+                        {kind === 'proxy' && (
+                            <p className="text-sm text-ink-2">
+                                Votre fichier sert DayTrack derrière un proxy&nbsp;: gardez-le. Sous{' '}
+                                <code className={CODE}>environment:</code>, remplacez toute la ligne{' '}
+                                <code className={CODE}>SERVER_NAME</code>, espaces du début compris, par ces deux
+                                lignes.
+                            </p>
+                        )}
                     </>
                 }
+                onClose={() => {
+                    setOpen(false);
+                }}
             >
-                {kind === 'default' && (
-                    <p className="text-sm text-ink-2">
-                        Lancez ces commandes dans le dossier de DayTrack, sur la machine qui l&apos;héberge. Rechargez
-                        ensuite cette page.
-                    </p>
-                )}
-                {kind === 'custom' && (
-                    <p className="text-sm text-ink-2">
-                        Votre fichier avait été modifié. Ces commandes en gardent une copie, docker-compose.v1.yml, puis
-                        le remplacent. Lancez-les dans le dossier de DayTrack, sur la machine qui l&apos;héberge.
-                    </p>
-                )}
-                {kind === 'proxy' && (
-                    <p className="text-sm text-ink-2">
-                        Votre fichier sert DayTrack derrière un proxy&nbsp;: gardez-le. Sous{' '}
-                        <code className={CODE}>environment:</code>, remplacez toute la ligne{' '}
-                        <code className={CODE}>SERVER_NAME</code>, espaces du début compris, par ces deux lignes.
-                    </p>
-                )}
-                {/* Les commandes vont à la ligne n'importe où : l'adresse ne tient pas sur une
-                    ligne. Les deux lignes du proxy tiennent, et se lisent mieux entières. */}
-                <pre
-                    className={`rounded-2 border border-line bg-bg-sel p-3 font-mono text-sm text-ink select-all ${
-                        kind === 'proxy' ? 'whitespace-pre' : 'break-all whitespace-pre-wrap'
-                    }`}
-                >
-                    {copied}
-                </pre>
-                <CopyCommandsStatus copy={copy} wording={wording} />
                 {kind === 'default' && (
                     <p className="text-sm text-ink-2">
                         Vos journées, vos favoris et votre connexion à Jira sont déjà dans DayTrack&nbsp;: le nouveau
@@ -166,10 +138,10 @@ export function OldComposeBanner({ kind }: { kind: OldCompose }) {
                             devant&nbsp;: sans lui, DayTrack s&apos;ouvrirait à tout le réseau.
                         </p>
                         <p className="text-sm text-ink-2">
-                            Lancez enfin <code className={CODE}>docker compose up -d</code>. DayTrack ne s&apos;ouvrira
-                            plus que sur la machine qui l&apos;héberge, à l&apos;adresse https://localhost, suivie de
-                            votre port HTTPS s&apos;il n&apos;est pas 443. Supprimez alors la copie, où votre jeton Jira
-                            peut être en clair.
+                            Lancez enfin <code className={CODE}>docker compose up -d --wait</code>. DayTrack ne
+                            s&apos;ouvrira plus que sur la machine qui l&apos;héberge, à l&apos;adresse
+                            https://localhost, suivie de votre port HTTPS s&apos;il n&apos;est pas 443. Supprimez alors
+                            la copie, où votre jeton Jira peut être en clair.
                         </p>
                     </>
                 )}
@@ -185,13 +157,13 @@ export function OldComposeBanner({ kind }: { kind: OldCompose }) {
                             l&apos;atteint agit en votre nom, jusque dans Jira.
                         </p>
                         <p className="text-sm text-ink-2">
-                            Lancez ensuite <code className={CODE}>docker compose up -d</code> dans le dossier de
+                            Lancez ensuite <code className={CODE}>docker compose up -d --wait</code> dans le dossier de
                             DayTrack, sur la machine qui l&apos;héberge, puis rechargez cette page. L&apos;adresse ne
                             change pas.
                         </p>
                     </>
                 )}
-            </Popover>
+            </CopyCommandsWindow>
         </>
     );
 }

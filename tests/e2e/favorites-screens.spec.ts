@@ -1,18 +1,21 @@
 import type { Page } from '@playwright/test';
 
 import { freezeTime, weekdaysFrom, writeDay } from './day';
-import { clickSlot, slotPoint } from './editing';
+import { clickSlot, favoriteCard, slotPoint } from './editing';
 import {
     expect,
     expectAccessible,
     expectScreen,
+    FADES_AT_BOTTOM,
+    FADES_AT_TOP,
+    MORE_FAVORITES,
     SAMPLE_FAVORITES,
     serveFavorites,
     type ShownFavorite,
     shownFavorites,
     test,
     THEMES,
-    VIEWPORTS,
+    viewportsOf,
 } from './fixtures';
 import { SCENARIOS } from './scenarios';
 
@@ -24,9 +27,11 @@ import { SCENARIOS } from './scenarios';
  * SHOP-482 retiré ; `selection-ticket`, le menu de la grille sur SHOP-482, « Ajouter aux
  * favoris » actif ; `bloc-favori`, un bloc de SHOP-482 soulevé vers la liste ;
  * `bloc-favori-deja`, le même quand SHOP-482 est déjà en favori ; `favori-ajoute`, son
- * message ; `colonne`, la colonne élargie au plus. Sur la journée d'exemple « en cours »,
- * à 15:20, aux trois largeurs et dans les deux thèmes. Les favoris sont servis
- * à la page, sans toucher la base.
+ * message ; `colonne`, la colonne élargie au plus ; `favoris-defiles`, huit favoris
+ * défilés de 40 px, fondus en haut et en bas. Sur la journée d'exemple « en cours »,
+ * à 15:20, à 1440 × 900 et dans les deux thèmes ; `favori-nom`, dont le pied passe sur deux
+ * lignes, et `colonne`, dont le bord ne se règle plus, aussi à 1024 × 720.
+ * Les favoris sont servis à la page, sans toucher la base.
  */
 const BASE = SCENARIOS[0]?.entries ?? [];
 
@@ -38,10 +43,6 @@ const BASE = SCENARIOS[0]?.entries ?? [];
  */
 const workday = weekdaysFrom('2024-10-01');
 
-function favoriteCard(page: Page, ticket: string) {
-    return page.locator('[data-favorite]').filter({ hasText: ticket });
-}
-
 /** Les favoris d'exemple sans SHOP-482, que la grille porte : il n'est pas encore en favori. */
 const WITHOUT_SHOP_482 = SAMPLE_FAVORITES.filter((favorite) => favorite.ticket !== 'SHOP-482');
 
@@ -52,6 +53,13 @@ const SCREENS: {
     served?: readonly ShownFavorite[];
     /** Ce qui amène l'écran, une fois la journée affichée. */
     reach: (page: Page) => Promise<void>;
+    /** Se compare aussi à 1024 × 720, où la colonne se resserre. */
+    reflows?: 1280;
+    /**
+     * Le rang de son premier jour, quand ceux de sa place tomberaient en janvier 2025 :
+     * les jours qu'un écran comparé à 1440 px seulement laisse libres.
+     */
+    days?: number;
 }[] = [
     {
         name: 'favori',
@@ -185,6 +193,7 @@ const SCREENS: {
     },
     {
         name: 'favori-nom',
+        reflows: 1280,
         favorites: 'sample',
         reach: async (page) => {
             // Au clavier : le premier clic d'un double-clic copierait, et son message
@@ -215,6 +224,7 @@ const SCREENS: {
     {
         name: 'colonne',
         favorites: 'sample',
+        reflows: 1280,
         reach: async (page) => {
             // Sous 1280 px, la colonne reste étroite et son bord ne se règle pas.
             const edge = page.getByRole('separator', { name: 'Largeur des favoris' });
@@ -225,6 +235,22 @@ const SCREENS: {
             }
         },
     },
+    {
+        name: 'favoris-defiles',
+        favorites: 'sample',
+        served: MORE_FAVORITES,
+        // Ceux de `favori`, le premier écran, après les deux qu'il prend.
+        days: 2,
+        reach: async (page) => {
+            // De 40 px : des cartes au-dessus et au-dessous.
+            const list = page.getByRole('list', { name: 'Favoris' });
+            await list.evaluate((node) => {
+                node.scrollTop = 40;
+            });
+            await expect(list).toHaveCSS('mask-image', FADES_AT_TOP);
+            await expect(list).toHaveCSS('mask-image', FADES_AT_BOTTOM);
+        },
+    },
 ];
 
 test.describe('les écrans des favoris', () => {
@@ -232,9 +258,9 @@ test.describe('les écrans des favoris', () => {
         test.describe(screen.name, () => {
             test.use({ favorites: screen.favorites });
 
-            VIEWPORTS.forEach((viewport, v) => {
+            viewportsOf(screen.reflows).forEach(([v, viewport]) => {
                 THEMES.forEach(({ scheme, name }, t) => {
-                    const date = workday(s * 6 + v * 2 + t);
+                    const date = workday((screen.days ?? s * 6) + v * 2 + t);
 
                     test(`${screen.name}, ${String(viewport.width)} × ${String(viewport.height)}, ${name}`, async ({
                         page,

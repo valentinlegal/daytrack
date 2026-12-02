@@ -574,6 +574,121 @@ describe('une réponse qui part une seule fois', () => {
     });
 });
 
+describe('un geste fait pendant que celui d’avant s’enregistre', () => {
+    /** Suppr sur le Daily, cette fois seulement, puis Ctrl+Z, sa réponse retenue : le Daily reviendra. */
+    async function eraseThenUndo(bench: Bench): Promise<void> {
+        bench.select([540, 555]);
+        bench.press('Delete');
+        await bench.drain();
+        bench.enter();
+        await bench.drain();
+        bench.slow.hold();
+        bench.undo();
+        await bench.settle();
+    }
+
+    /** L'heure de l'après-midi, coupée de 14:00 à 14:30 : il en reste la demi-heure d'après. */
+    const HALF_HOUR = ['14:30', '15:00', 'work', 'SHOP-482', 'Mapping'];
+
+    it.each([
+        ['Suppr', 'Delete', {}, 'erase'],
+        ['Ctrl+X', 'x', { ctrlKey: true }, 'cut'],
+    ] as const)(
+        '%s sur la fois que Ctrl+Z fait revenir pose la question, sans rien écrire',
+        async (_, key, modifiers, question) => {
+            const bench = mountScreen({ recurrences: [DAILY], top: 540 });
+            await eraseThenUndo(bench);
+            const before = writes(bench);
+
+            bench.select([540, 555]);
+            bench.press(key, modifiers);
+            await bench.drain();
+
+            expect(bench.question()).toMatchObject({ action: { question }, back: false });
+            expect(writes(bench)).toEqual(before);
+            expect(bench.shown()).toEqual([dailyRange(daily(bench))]);
+        },
+    );
+
+    it('Ctrl+V au bord de la fois, juste après une copie encore en file, pose « Allonger », sans rien écrire', async () => {
+        const bench = mountScreen({ recurrences: [DAILY], top: 540 });
+        await eraseThenUndo(bench);
+        const before = writes(bench);
+
+        bench.select([540, 555]);
+        bench.press('c', { ctrlKey: true });
+        bench.select([570]);
+        bench.press('v', { ctrlKey: true });
+        await bench.drain();
+
+        expect(bench.question()).toMatchObject({ action: { question: 'extend' }, back: false });
+        expect(writes(bench)).toEqual(before);
+        expect(bench.shown()).toEqual([dailyRange(daily(bench))]);
+    });
+
+    it('un favori déposé au bord de la fois que Ctrl+Z fait revenir pose « Allonger », sans rien écrire', async () => {
+        const bench = mountScreen({ recurrences: [{ ...DAILY, comment: null }], favorites: ['OPS-12'], top: 540 });
+        await eraseThenUndo(bench);
+        const before = writes(bench);
+
+        bench.dropFavorite('OPS-12', 570);
+        await bench.drain();
+
+        expect(bench.question()).toMatchObject({ action: { question: 'extend' }, back: false });
+        expect(writes(bench)).toEqual(before);
+    });
+
+    it.each(['v', 'z'])(
+        'Ctrl+%s fait derrière Suppr qui pose la question est abandonné : rien ne passe avant elle',
+        async (key) => {
+            const bench = mountScreen({ recurrences: [DAILY], blocks: [HOUR], top: 540 });
+            bench.select([840, 855]);
+            bench.press('x', { ctrlKey: true });
+            await bench.drain();
+            await eraseThenUndo(bench);
+            const before = writes(bench);
+
+            bench.select([540, 555]);
+            bench.press('Delete');
+            bench.press(key, { ctrlKey: true });
+            await bench.drain();
+
+            expect(bench.question()).toMatchObject({ action: { question: 'erase' }, back: false });
+            expect(writes(bench)).toEqual(before);
+            expect(bench.shown()).toEqual([dailyRange(daily(bench)), HALF_HOUR]);
+        },
+    );
+
+    it('un favori cliqué derrière Suppr qui pose la question n’est pas copié, et rien ne le dit', async () => {
+        const bench = mountScreen({ recurrences: [DAILY], favorites: ['SHOP-9'], top: 540 });
+        await eraseThenUndo(bench);
+
+        bench.select([540, 555]);
+        bench.press('Delete');
+        bench.activateFavorite('SHOP-9');
+        await bench.drain();
+
+        expect(bench.question()).toMatchObject({ action: { question: 'erase' }, back: false });
+        expect(bench.session.clipboard()).toBeNull();
+        expect(said(bench)).toBeNull();
+    });
+
+    it('une fenêtre demandée derrière Suppr qui pose la question l’emporte : elle s’ouvre, la question non', async () => {
+        const bench = mountScreen({ recurrences: [DAILY], blocks: [HOUR], top: 540 });
+        await eraseThenUndo(bench);
+        const before = writes(bench);
+
+        bench.select([540, 555]);
+        bench.press('Delete');
+        bench.doubleClick(870);
+        await bench.drain();
+
+        expect(bench.question()).toBeUndefined();
+        expect(bench.editing.window?.target).toMatchObject({ kind: 'edit' });
+        expect(writes(bench)).toEqual(before);
+    });
+});
+
 describe('un onglet en retard', () => {
     it.each(['once', 'following'] as const)(
         'la question des champs (%s) rend les champs avec le refus, sans rien écrire',

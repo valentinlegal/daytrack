@@ -37,7 +37,7 @@ final readonly class JiraClient
     private const string WRITE_WORK = 'write:jira-work';
     private const string READ_USER = 'read:jira-user';
 
-    /** Les périmètres classiques dont DayTrack a besoin, dans l'ordre où l'aide les fait cocher. */
+    /** Les périmètres classiques dont DayTrack a besoin, dans l'ordre où l'aide les fait cocher (tests/cases/jira-scopes.json). */
     public const array SCOPES = [self::READ_WORK, self::WRITE_WORK, self::READ_USER];
 
     /** Les écritures d'heures qui partent ensemble, au plus : Jira n'a pas d'envoi groupé. */
@@ -211,11 +211,11 @@ final readonly class JiraClient
      *
      * @param list<WorklogWrite> $writes
      *
-     * @return list<WriteOutcome> dans l'ordre des écritures
+     * @return list<WriteOutcome|JiraFailure> dans l'ordre des écritures ; un refus du jeton, tel quel
      */
     public function write(JiraCredentials $credentials, array $writes): array
     {
-        /** @var array<int, WriteOutcome> $outcomes */
+        /** @var array<int, WriteOutcome|JiraFailure> $outcomes */
         $outcomes = [];
         $queue = array_keys($writes);
         /** @var array<int, int> $attempts */
@@ -357,11 +357,7 @@ final readonly class JiraClient
         try {
             $status = $response->getStatusCode();
 
-            return match (true) {
-                400 === $status, 404 === $status => true,
-                401 === $status, 403 === $status => self::refusalOf($response),
-                default => JiraFailure::Unreachable,
-            };
+            return self::refusalOf($status, $response) ?? (400 === $status || 404 === $status ? true : JiraFailure::Unreachable);
         } catch (ExceptionInterface) {
             return JiraFailure::Unreachable;
         }
@@ -392,7 +388,7 @@ final readonly class JiraClient
             : $this->request('PUT', $credentials, $route.'/'.rawurlencode($write->id), ['query' => self::WRITE_QUERY, 'json' => (object) $body]);
     }
 
-    private static function writeOutcomeOf(WorklogWrite $write, ResponseInterface $response): WriteOutcome
+    private static function writeOutcomeOf(WorklogWrite $write, ResponseInterface $response): WriteOutcome|JiraFailure
     {
         try {
             $status = $response->getStatusCode();
@@ -400,12 +396,14 @@ final readonly class JiraClient
             return WriteOutcome::Unknown;
         }
 
+        $refusal = self::refusalOf($status, $response);
+
         return match (true) {
             $status >= 200 && $status < 300 => WriteOutcome::Done,
             429 === $status => WriteOutcome::Throttled,
-            401 === $status => JiraFailure::MissingScope === self::refusalOf($response) ? WriteOutcome::MissingScope : WriteOutcome::Refused,
             // Un 403 de Jira refuse ce ticket à ce compte ; celui de la passerelle, le jeton.
-            403 === $status => JiraFailure::MissingScope === self::refusalOf($response) ? WriteOutcome::MissingScope : WriteOutcome::Rejected,
+            403 === $status && JiraFailure::Refused === $refusal => WriteOutcome::Rejected,
+            null !== $refusal => $refusal,
             // Le ticket existait à la lecture : c'est la saisie qui a disparu. Retirée,
             // c'est ce qu'on voulait ; corrigée, il faut relire puis la recréer.
             404 === $status => match (true) {
@@ -567,9 +565,10 @@ final readonly class JiraClient
         }
 
         try {
-            return match ($response->getStatusCode()) {
+            $status = $response->getStatusCode();
+
+            return self::refusalOf($status, $response) ?? match ($status) {
                 200 => $success($response->toArray()),
-                401, 403 => self::refusalOf($response),
                 404 => JiraFailure::NotFound,
                 default => JiraFailure::Unreachable,
             };
@@ -591,12 +590,19 @@ final readonly class JiraClient
             return false;
         }
 
-        return (401 === $status || 403 === $status) && JiraFailure::MissingScope === self::refusalOf($response);
+        return JiraFailure::MissingScope === self::refusalOf($status, $response);
     }
 
-    /** Un refus de la passerelle pour un périmètre manquant, ou un refus du jeton. */
-    private static function refusalOf(ResponseInterface $response): JiraFailure
+    /**
+     * Ce que dit un 401 ou un 403 : un périmètre manquant, que la passerelle nomme, ou le
+     * jeton refusé ; null pour un autre statut. La seule lecture d'un refus de Jira.
+     */
+    private static function refusalOf(int $status, ResponseInterface $response): ?JiraFailure
     {
+        if (401 !== $status && 403 !== $status) {
+            return null;
+        }
+
         try {
             $body = $response->toArray(false);
         } catch (ExceptionInterface) {

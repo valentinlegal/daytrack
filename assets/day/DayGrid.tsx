@@ -4,17 +4,19 @@ import { Button } from '../components/Button';
 import { CupIcon, RepeatIcon } from '../components/icons';
 import { MenuRoot, MenuTrigger } from '../components/Menu';
 import { Tooltip } from '../components/Tooltip';
+import { reachingRecurrence } from '../grid/day';
 import { aimsAtEmptyRange, quartersOf } from '../grid/entry';
 import type { Block, Cell, Grid } from '../grid/grid';
 import * as Quarter from '../grid/quarter';
-import { reaches, type Recurrence } from '../grid/recurrence';
+import type { Recurrence } from '../grid/recurrence';
 import { isSelected, selectionRuns } from '../grid/selection';
 import { tintOf } from '../jira/ticketInfo';
 import { useTickets } from '../jira/TicketsContext';
 import { duration } from './format';
 import { recurrenceLabel, recurrenceMention } from './recurrenceText';
 import { TicketId } from './TicketChip';
-import { type GridEditing, optionId } from './useGridEditing';
+import type { GridEditing } from './useGridEditing';
+import { optionId } from './useGridKeyboard';
 
 /** Les blocs de moins de 30 minutes tiennent sur une ligne. */
 const TWO_LINES = 30;
@@ -44,7 +46,7 @@ export function DayGrid({
     loading,
     busy,
     now,
-    hintStart,
+    hint,
     drop,
     editing,
     onMenuOpen,
@@ -65,8 +67,8 @@ export function DayGrid({
     loading: boolean;
     /** L'heure qu'il est, si la journée est celle d'aujourd'hui ; null sinon. */
     now: number | null;
-    /** Où commence le message d'une journée vide (scroll.ts, emptyHintStart). */
-    hintStart: number | null;
+    /** Les quarts d'heure du message d'une journée vide, de son début à sa fin (scroll.ts, emptyHint). */
+    hint: { readonly start: number; readonly end: number } | null;
     /** Le favori qu'on glisse sur la grille et le quart d'heure où il tombera ; null sinon. */
     drop: { readonly ticket: string; readonly quarter: number } | null;
     /** Un geste attend sa réponse. */
@@ -90,13 +92,9 @@ export function DayGrid({
 }) {
     const blocks = grid?.blocks() ?? [];
     const tickets = useTickets();
-    // La récurrence d'un bloc qui revient, si elle va encore jusqu'à ce jour (linkedRecurrence).
-    const repeatOf = (cell: Cell): Recurrence | null => {
-        const id = cell === null ? null : cell.recurrence;
-        const recurrence = id === null ? undefined : recurrences.get(id);
-
-        return recurrence === undefined || date === null || !reaches(recurrence, date) ? null : recurrence;
-    };
+    // La récurrence d'un bloc qui revient, que sa flèche dit.
+    const repeatOf = (cell: Cell): Recurrence | null =>
+        cell === null || date === null ? null : reachingRecurrence({ date, recurrences }, cell.recurrence);
     const { selection, window: open } = editing;
     const target = open?.target ?? null;
     // Nouveau ticket sur une plage vide dessine le créneau visé ; sur une sélection déjà
@@ -184,10 +182,10 @@ export function DayGrid({
                                 reparaît quand elle se ferme, au lieu de passer sous ce qu'elle vise. */}
                             {grid !== null &&
                                 blocks.length === 0 &&
-                                hintStart !== null &&
+                                hint !== null &&
                                 !(offDay !== null && target !== null) && (
                                     <div
-                                        className={`pointer-events-none col-start-1 mx-2 flex flex-col items-center text-center text-ink-3 ${rows(hintStart, hintStart + (offDay === null ? 2 : recurrencesHeld ? 5 : 4) * Quarter.MINUTES)}`}
+                                        className={`pointer-events-none col-start-1 mx-2 flex flex-col items-center text-center text-ink-3 ${rows(hint.start, hint.end)}`}
                                     >
                                         <b className="block leading-(--h-row) font-semibold text-ink-2">
                                             Aucun ticket pour ce jour

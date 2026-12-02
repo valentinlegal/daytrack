@@ -5,6 +5,7 @@ namespace App\Day;
 use App\Entity\Day;
 use App\Entity\DaySend;
 use App\Jira\TicketBook;
+use App\Recurrence\RecurrenceClash;
 use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
 use App\Repository\DayRepository;
@@ -86,6 +87,8 @@ final readonly class DayReader
             }
         }
         $grid = $grid->unlinking($ended);
+        // La fenêtre d'une récurrence juge un créneau pris comme le serveur (RecurrenceClash).
+        $clash = RecurrenceClash::after($this->calendar->today(), $this->recurrences, $this->sends);
 
         return new DayView(
             $date,
@@ -104,8 +107,8 @@ final readonly class DayReader
             // tombe une ce jour-là.
             (!$working || $declaredOff) && $grid->isEmpty() && [] !== $this->recurrences->fallingOn($date),
             $this->recurrences->ongoing($this->calendar->today()),
-            $this->recurrences->skippedAfter($this->calendar->today()),
-            $this->sends->closedAfter($this->calendar->today()),
+            $clash->skipped,
+            $clash->closed,
         );
     }
 }

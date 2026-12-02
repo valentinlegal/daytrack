@@ -2,7 +2,7 @@ import { isDate } from '../day/calendar';
 import { type Block, Grid, linkedTo, PAUSE, work } from './grid';
 import { isRecord } from './json';
 import * as Quarter from './quarter';
-import { readRecurrences, type Recurrence } from './recurrence';
+import { reaches, readRecurrences, type Recurrence } from './recurrence';
 import { readSend, type SendStatus } from './send';
 
 /**
@@ -44,6 +44,17 @@ export interface DayState {
      * et la fenêtre d'une récurrence ne les annonce pas dans ses prochaines fois.
      */
     readonly settledAhead: ReadonlySet<string>;
+}
+
+/**
+ * La récurrence d'un bloc de ce jour, s'il en porte une qui va encore jusqu'à lui (reaches) :
+ * finie avant — retirée ou arrêtée depuis un autre jour —, le bloc n'en est plus une fois. Ni
+ * flèche, ni case cochée, ni question, et un 0h00 ne le retire pas.
+ */
+export function reachingRecurrence(day: Pick<DayState, 'date' | 'recurrences'>, id: string | null): Recurrence | null {
+    const recurrence = id === null ? undefined : day.recurrences.get(id);
+
+    return recurrence === undefined || !reaches(recurrence, day.date) ? null : recurrence;
 }
 
 /**

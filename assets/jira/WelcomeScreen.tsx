@@ -4,16 +4,12 @@ import { Button } from '../components/Button';
 import { GeneralError } from '../components/Field';
 import { StackedLogo } from '../components/icons';
 import { UNSAVED } from '../serverApi';
+import { useSaveShortcut } from '../useSaveShortcut';
 import type { JiraApi, JiraConnection } from './jiraApi';
-import {
-    ConnectedLine,
-    fieldErrorsOf,
-    firstRefused,
-    type JiraField,
-    type JiraFieldErrors,
-    JiraFields,
-    NO_FIELD_ERRORS,
-} from './JiraFields';
+import { ConnectedLine, fieldErrorsOf, JiraFields, NO_FIELD_ERRORS, useJiraForm } from './JiraFields';
+
+/** Ce que dit la bienvenue quand l'essai n'a pas obtenu de réponse. */
+const UNTESTED = "Le test n'a pas abouti. Réessayez.";
 
 /**
  * La page de bienvenue : tant que Jira n'est pas relié, elle tient lieu d'écran Journée,
@@ -21,37 +17,31 @@ import {
  *
  * « Tester la connexion » essaie les trois champs sans rien garder ; « Commencer » les
  * essaie aussi, puis les garde et ouvre la journée. Un refus se dit sous son champ, le
- * curseur y va, et rien de ce qui a été tapé ne se perd.
+ * curseur y va, et rien de ce qui a été tapé ne se perd. Les champs restent modifiables
+ * pendant que Jira répond : sa réponse vaut pour ce qui est parti. Un essai ou un refus ne
+ * dit rien de champs qui ont changé entre-temps ; « Commencer » qui aboutit ouvre la
+ * journée avec ce qui est parti.
  */
 export function WelcomeScreen({ api, onLinked }: { api: JiraApi; onLinked: (connection: JiraConnection) => void }) {
-    const [values, setValues] = useState<Record<JiraField, string>>({ site: '', email: '', token: '' });
-    const [errors, setErrors] = useState<JiraFieldErrors>(NO_FIELD_ERRORS);
+    const { values, setValues, errors, setErrors, refs, refuse } = useJiraForm(
+        () => ({ site: '', email: '', token: '' }),
+        () => NO_FIELD_ERRORS,
+    );
     const [general, setGeneral] = useState<string | null>(null);
     const [account, setAccount] = useState<string | null>(null);
     const [pending, setPending] = useState<'test' | 'link' | null>(null);
     // Un geste ne part qu'une fois : un double clic, une Entrée répétée attendent le premier.
     const pendingRef = useRef(false);
-    const siteRef = useRef<HTMLInputElement>(null);
-    const emailRef = useRef<HTMLInputElement>(null);
-    const tokenRef = useRef<HTMLInputElement>(null);
-    const [refusedAt, setRefusedAt] = useState<{ field: JiraField } | null>(null);
+    // Ce que montrent les champs, relu par une réponse : on a pu y taper pendant qu'elle attendait.
+    const shownRef = useRef(values);
+    // Rien ne s'y enregistre sans « Commencer » : Ctrl/⌘+S n'y fait rien.
+    useSaveShortcut();
 
-    // Un refus pose le curseur sur le premier champ refusé, là où est le message.
     useEffect(() => {
-        if (refusedAt !== null) {
-            ({ site: siteRef, email: emailRef, token: tokenRef })[refusedAt.field].current?.focus();
-        }
-    }, [refusedAt]);
+        shownRef.current = values;
+    });
 
     const form = () => ({ site: values.site, email: values.email, token: values.token === '' ? null : values.token });
-
-    const refuse = (next: JiraFieldErrors) => {
-        setErrors(next);
-        const field = firstRefused(next);
-        if (field !== null) {
-            setRefusedAt({ field });
-        }
-    };
 
     const run = async (gesture: 'test' | 'link') => {
         if (pendingRef.current) {
@@ -61,27 +51,25 @@ export function WelcomeScreen({ api, onLinked }: { api: JiraApi; onLinked: (conn
         setPending(gesture);
         setGeneral(null);
         try {
-            if (gesture === 'test') {
-                const result = await api.test(form());
-                if (result.status === 'connected') {
-                    setErrors(NO_FIELD_ERRORS);
-                    setAccount(result.account);
-                } else {
-                    setAccount(null);
-                    refuse(fieldErrorsOf(result.violations));
-                }
-            } else {
-                const result = await api.link(form());
-                if (result.status === 'linked') {
-                    onLinked(result.connection);
+            const result = gesture === 'test' ? await api.test(form()) : await api.link(form());
+            if (result.status === 'linked') {
+                onLinked(result.connection);
 
-                    return;
-                }
+                return;
+            }
+            const shown = shownRef.current;
+            if (shown.site !== values.site || shown.email !== values.email || shown.token !== values.token) {
+                return;
+            }
+            if (result.status === 'connected') {
+                setErrors(NO_FIELD_ERRORS);
+                setAccount(result.account);
+            } else {
                 setAccount(null);
                 refuse(fieldErrorsOf(result.violations));
             }
         } catch {
-            setGeneral(UNSAVED);
+            setGeneral(gesture === 'test' ? UNTESTED : UNSAVED);
         } finally {
             pendingRef.current = false;
             setPending(null);
@@ -117,10 +105,7 @@ export function WelcomeScreen({ api, onLinked }: { api: JiraApi; onLinked: (conn
                     <JiraFields
                         values={values}
                         errors={errors}
-                        siteRef={siteRef}
-                        emailRef={emailRef}
-                        tokenRef={tokenRef}
-                        readOnly={pending !== null}
+                        {...refs}
                         onChange={(field, value) => {
                             setValues({ ...values, [field]: value });
                             // Taper de nouveau efface le refus du champ, et l'essai d'avant ne

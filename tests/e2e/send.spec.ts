@@ -1,15 +1,18 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
+import { cell } from './calendar';
 import { type Entry, startTimeAt, weekdaysFrom, writeDay } from './day';
-import { message } from './editing';
-import { expect, expectAccessible, refusedWith, test } from './fixtures';
+import { expect, test } from './fixtures';
 import { clearSentDay, receivedWorklogs, rewriteSend, sendButton, sendWindow } from './send';
 
 /**
  * L'envoi sur Jira, de bout en bout : la confirmation, l'écran bloqué le temps de
- * l'envoi, ce que le Jira simulé a reçu, l'état gardé au rechargement, le renvoi qui ne
- * change que ce qui a changé, l'envoi partiel et l'échec ticket par ticket. Rien ne part
- * vers un vrai Jira.
+ * l'envoi, ce que le Jira simulé a reçu, l'état gardé au rechargement, l'envoi partiel et
+ * l'échec ticket par ticket. Le renvoi, un ticket retiré, un envoi non vérifié, un
+ * onglet en retard et un jeton remplacé depuis son refus se prouvent sans navigateur
+ * (tests/Api/SendApiTest.php, tests/front/day/sendView.test.ts,
+ * tests/front/day/useSendToJira.test.tsx, tests/front/day/SendWindow.test.tsx). Rien ne
+ * part vers un vrai Jira.
  */
 
 /** Le jour d'un parcours : un jour de semaine de l'été 2023, que nul autre parcours ne prend. */
@@ -68,7 +71,7 @@ test.describe('l’envoi sur Jira', () => {
         const confirm = sendWindow(page, 'Envoyer sur Jira');
         await expect(confirm).toBeVisible();
         // Le jour, sous le titre, se lit aussi au lecteur d'écran.
-        await expect(confirm).toHaveAccessibleDescription(/^[A-Z]\S+ \d{1,2} \S+$/);
+        await expect(confirm).toHaveAccessibleDescription(/^[A-Z]\S+ (?:1er|\d{1,2}) \S+$/);
         await expect(confirm).toContainText(
             'Les heures déjà déclarées dans Jira pour ce jour seront remplacées par celles-ci.',
         );
@@ -90,7 +93,7 @@ test.describe('l’envoi sur Jira', () => {
         await sendButton(page).click();
         const detail = sendWindow(page, 'Envoyé sur Jira');
         await expect(detail).toContainText('Ces heures sont dans Jira pour ce jour.');
-        await expect(detail).toHaveAccessibleDescription(/^[A-Z]\S+ \d{1,2} \S+ à \d{2}:\d{2}$/);
+        await expect(detail).toHaveAccessibleDescription(/^[A-Z]\S+ (?:1er|\d{1,2}) \S+ à \d{2}:\d{2}$/);
         await expect(detail.getByRole('listitem')).toHaveText([
             /Envoyé.*SHOP-482.*2h30/,
             /Envoyé.*OPS-12.*0h30/,
@@ -102,32 +105,6 @@ test.describe('l’envoi sur Jira', () => {
         await page.keyboard.press('Escape');
         await expect(detail).toBeHidden();
         await expect(sendButton(page)).toBeFocused();
-    });
-
-    test('renvoie seulement ce qui a changé, et retire de Jira un ticket retiré de la journée', async ({
-        page,
-        request,
-    }) => {
-        const date = await open(page, request, 1);
-        await confirmSend(page);
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-        const [first] = await receivedWorklogs(request, date);
-
-        await writeDay(request, date, [
-            { start: '09:00', end: '10:45', ticket: 'SHOP-482', comment: 'Revue de code' },
-            { start: '12:00', end: '13:00' },
-        ]);
-        await page.reload();
-        await expect(sendButton(page)).toHaveAccessibleName("Renvoyer sur Jira, modifié depuis l'envoi");
-        await sendButton(page).click();
-        const confirm = sendWindow(page, 'Envoyer sur Jira');
-        await expect(confirm.getByRole('listitem')).toHaveText([/SHOP-482.*1h45/, /OPS-12.*0h00/, /Total.*1h45/]);
-        await confirm.getByRole('button', { name: 'Envoyer sur Jira' }).click();
-
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-        expect(await receivedWorklogs(request, date)).toEqual([
-            { id: first?.id, ticket: 'SHOP-482', time: '09:00', seconds: 6300, comment: 'Revue de code' },
-        ]);
     });
 
     test('bloque l’écran le temps de l’envoi, souris et clavier', async ({ page, request }) => {
@@ -150,9 +127,10 @@ test.describe('l’envoi sur Jira', () => {
         await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'Envoi sur Jira en cours' })).toHaveCount(
             1,
         );
-        // Ni Échap, ni annuler, ni changer de jour : la journée envoyée est celle qu'on voit.
+        // Ni Échap, ni annuler, ni Ctrl/⌘+S, ni changer de jour : la journée envoyée est celle qu'on voit.
         await page.keyboard.press('Escape');
         await page.keyboard.press('ControlOrMeta+z');
+        await page.keyboard.press('ControlOrMeta+s');
         await expect(page.getByRole('navigation', { name: 'Changer de jour' })).toHaveAttribute('inert', '');
         await expect(
             page
@@ -169,6 +147,7 @@ test.describe('l’envoi sur Jira', () => {
         await expect(page.locator('.send-veil')).toHaveCount(0);
         await expect(page.getByRole('navigation', { name: 'Changer de jour' })).not.toHaveAttribute('inert', '');
         expect(await receivedWorklogs(request, date)).toHaveLength(2);
+        await expect(page.getByText('Toutes les modifications sont enregistrées.')).toHaveCount(0);
     });
 
     test('les flèches du navigateur ne quittent pas la journée avant l’issue de l’envoi', async ({ page, request }) => {
@@ -227,9 +206,12 @@ test.describe('l’envoi sur Jira', () => {
         const date = await open(page, request, 3);
         await sendButton(page).focus();
 
-        // Le curseur entre dans la fenêtre, sur « Annuler » : une seconde Entrée la ferme.
+        // Le curseur entre dans la fenêtre, sur « Annuler » : Ctrl/⌘+S n'y fait rien, une
+        // seconde Entrée la ferme.
         await page.keyboard.press('Enter');
         const confirm = sendWindow(page, 'Envoyer sur Jira');
+        await expect(confirm.getByRole('button', { name: 'Annuler' })).toBeFocused();
+        await page.keyboard.press('ControlOrMeta+s');
         await expect(confirm.getByRole('button', { name: 'Annuler' })).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(confirm).toBeHidden();
@@ -239,6 +221,7 @@ test.describe('l’envoi sur Jira', () => {
         await expect(confirm).toBeHidden();
         await expect(sendButton(page)).toBeFocused();
         expect(await receivedWorklogs(request, date)).toEqual([]);
+        await expect(page.getByText('Toutes les modifications sont enregistrées.')).toHaveCount(0);
 
         await page.keyboard.press('Enter');
         await page.keyboard.press('Tab');
@@ -293,186 +276,6 @@ test.describe('l’envoi sur Jira', () => {
         expect((await receivedWorklogs(request, date)).map((worklog) => worklog.ticket)).toEqual(['SHOP-482', 'OPS-7']);
     });
 
-    test('dit un envoi non vérifié, et l’essai suivant ne laisse aucun double', async ({ page, request }) => {
-        const date = await open(page, request, 40, [
-            { start: '09:00', end: '10:00', ticket: 'MUET-1' },
-            { start: '10:00', end: '10:30', ticket: 'SHOP-482' },
-        ]);
-
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-
-        const result = sendWindow(page, 'Envoi non vérifié');
-        await expect(result).toBeVisible();
-        await expect(
-            result.getByText(
-                "1 ticket sur 2 est dans Jira. Jira a accepté les heures de MUET-1, puis n'a plus répondu : DayTrack n'a pas pu vérifier qu'elles y sont.",
-            ),
-        ).toBeVisible();
-        await expect(
-            result.getByText("Réessayer l'envoi vérifie ces heures, sans rien envoyer en double."),
-        ).toBeVisible();
-        await expect(result.getByRole('listitem').filter({ hasText: 'MUET-1' })).toContainText('Non vérifié');
-        await expect(result.getByRole('listitem').filter({ hasText: 'SHOP-482' })).toContainText('Envoyé');
-
-        // Jira a bien ces heures : l'écran ne dit pas le contraire.
-        const received = (await receivedWorklogs(request, date)).filter((worklog) => worklog.ticket !== 'OPS-12');
-        expect(received).toHaveLength(2);
-
-        const recap = page.getByRole('complementary', { name: 'Récapitulatif' });
-        await expect(recap.getByRole('listitem').filter({ hasText: 'MUET-1' })).toContainText('Non vérifié');
-        await expect(recap.getByRole('listitem').filter({ hasText: 'SHOP-482' })).toContainText('Envoyé');
-
-        await page.keyboard.press('Escape');
-        await page.reload();
-        await expect(page.getByRole('button', { name: "Réessayer l'envoi, envoi non vérifié" })).toBeVisible();
-
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoi non vérifié').getByRole('button', { name: "Réessayer l'envoi" }).click();
-        await expect(page.getByRole('button', { name: /^Envoyé à/ })).toBeVisible();
-        expect((await receivedWorklogs(request, date)).filter((worklog) => worklog.ticket !== 'OPS-12')).toHaveLength(
-            2,
-        );
-    });
-
-    test('dit ce que Jira a gardé d’un ticket envoyé en partie', async ({ page, request }) => {
-        await open(page, request, 41, [
-            { start: '09:00', end: '09:30', ticket: 'MOITIE-7', comment: 'Revue' },
-            { start: '09:30', end: '10:00', ticket: 'MOITIE-7', comment: 'Tests' },
-            { start: '10:00', end: '10:30', ticket: 'SHOP-482' },
-        ]);
-
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-
-        const result = sendWindow(page, 'Envoi partiel');
-        await expect(result.getByText("1 ticket sur 2 est dans Jira. MOITIE-7 n'y est qu'en partie.")).toBeVisible();
-        await expect(result.getByText("Jira a 0h30 sur 1h00, et n'a pas répondu pour le reste.")).toBeVisible();
-
-        const recap = page.getByRole('complementary', { name: 'Récapitulatif' });
-        await expect(recap.getByRole('listitem').filter({ hasText: 'MOITIE-7' })).toContainText('Envoyé en partie');
-        await expect(recap.getByRole('listitem').filter({ hasText: 'SHOP-482' })).toContainText('Envoyé');
-    });
-
-    test('montre un ticket retiré de la journée, en dernier et hors du compte', async ({ page, request }) => {
-        const date = await open(page, request, 42, [
-            { start: '09:00', end: '10:00', ticket: 'SHOP-482' },
-            { start: '10:00', end: '10:30', ticket: 'OPS-7' },
-        ]);
-
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-        await expect(page.getByRole('button', { name: /^Envoyé à/ })).toBeVisible();
-
-        // OPS-7 sort de la journée, FERME-5 y entre à sa place.
-        await writeDay(request, date, [
-            { start: '09:00', end: '10:00', ticket: 'SHOP-482' },
-            { start: '10:00', end: '10:30', ticket: 'FERME-5' },
-        ]);
-        await page.reload();
-
-        await sendButton(page).click();
-        const confirm = sendWindow(page, 'Envoyer sur Jira');
-        await expect(confirm.getByRole('listitem').filter({ hasText: 'OPS-7' })).toContainText(
-            'Ses heures seront retirées de Jira.',
-        );
-        await expectUnderChip(confirm, 'OPS-7', 'Ses heures seront retirées de Jira.');
-        await confirm.getByRole('button', { name: 'Envoyer sur Jira' }).click();
-
-        const result = sendWindow(page, 'Envoi partiel');
-        await expect(result.getByText("1 ticket sur 2 est dans Jira. FERME-5 n'a pas été envoyé.")).toBeVisible();
-        await expect(result.getByRole('listitem').filter({ hasText: 'OPS-7' })).toContainText(
-            'Retiré de la journée et de Jira.',
-        );
-        await expectUnderChip(result, 'OPS-7', 'Retiré de la journée et de Jira.');
-        await expectUnderChip(result, 'FERME-5', 'Jira refuse les heures de ce ticket fermé.');
-        await expect(
-            page
-                .getByRole('complementary', { name: 'Récapitulatif' })
-                .getByRole('listitem')
-                .filter({ hasText: 'OPS-7' }),
-        ).toHaveCount(0);
-    });
-
-    test('dit sous un ticket retiré que Jira ne trouve plus qu’il faut y retirer ses heures, sans bloquer la journée', async ({
-        page,
-        request,
-    }) => {
-        // Un numéro neuf à chaque passage : le Jira simulé ne montre plus un ticket de DISPARU
-        // dès qu'il a relu ses heures, et le garde caché. Neuf chiffres au plus : l'identifiant
-        // tient entier dans sa pastille.
-        const gone = `DISPARU-${String((Date.now() % 999_999_999) + 1)}`;
-        const date = await open(page, request, 43, [
-            { start: '09:00', end: '10:00', ticket: 'SHOP-482' },
-            { start: '10:00', end: '10:30', ticket: gone },
-        ]);
-        await confirmSend(page);
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-
-        // Le compte ne le voit plus, et on le retire de la journée.
-        await writeDay(request, date, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }], 60);
-        await page.reload();
-        await confirmSend(page);
-
-        // La journée est envoyée ; le détail s'ouvre de lui-même, à la place des confettis.
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-        const detail = sendWindow(page, 'Envoyé sur Jira');
-        await expect(detail).toBeVisible();
-        const line = "Jira ne trouve plus ce ticket. S'il a encore des heures de ce jour, retirez-les dans Jira.";
-        const row = detail.getByRole('listitem').filter({ hasText: gone });
-        await expect(row).toContainText('Introuvable dans Jira');
-        await expect(row).toContainText('0h00');
-        await expect(row.getByText(line)).toBeVisible();
-        await expectUnderChip(detail, gone, line);
-        await expect(detail.getByRole('listitem')).toHaveText([
-            /Envoyé.*SHOP-482.*1h00/,
-            new RegExp(`Introuvable dans Jira.*${gone}.*0h00`),
-            /Total.*1h00/,
-        ]);
-        await page.waitForTimeout(200);
-        expect(await confettiSpan(page)).toBeNull();
-        // Ses heures sont restées dans Jira : DayTrack ne les voit plus, et l'a dit. Celles des
-        // passages d'avant aussi, sous d'autres numéros.
-        const tickets = (await receivedWorklogs(request, date)).map((worklog) => worklog.ticket);
-        expect(tickets).toContain(gone);
-        expect(tickets.filter((ticket) => !ticket.startsWith('DISPARU-'))).toEqual(['SHOP-482']);
-
-        await page.keyboard.press('Escape');
-        await expect(detail).toBeHidden();
-        await expect(sendButton(page)).toBeFocused();
-
-        await page.reload();
-        await sendButton(page).click();
-        await expect(sendWindow(page, 'Envoyé sur Jira').getByText(line)).toBeVisible();
-    });
-
-    test('redit au clic sur « Envoyé à » le ticket introuvable d’une journée vidée', async ({ page, request }) => {
-        const gone = `DISPARU-${String((Date.now() % 999_999_999) + 1)}`;
-        const date = await open(page, request, 44, [{ start: '09:00', end: '09:30', ticket: gone }]);
-        await confirmSend(page);
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-
-        await writeDay(request, date, [], 60);
-        await page.reload();
-        await confirmSend(page);
-
-        const detail = sendWindow(page, 'Envoyé sur Jira');
-        const line = "Jira ne trouve plus ce ticket. S'il a encore des heures de ce jour, retirez-les dans Jira.";
-        await expect(detail.getByText(line)).toBeVisible();
-        // Plus aucune heure de ce jour dans Jira : la fenêtre ne dit pas le contraire.
-        await expect(detail).not.toContainText('Ces heures sont dans Jira pour ce jour.');
-        await expect(detail.getByRole('listitem')).toHaveText([
-            new RegExp(`Introuvable dans Jira.*${gone}.*0h00`),
-            /Total.*0h00/,
-        ]);
-
-        await page.keyboard.press('Escape');
-        await page.reload();
-        await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-        await sendButton(page).click();
-        await expect(sendWindow(page, 'Envoyé sur Jira').getByText(line)).toBeVisible();
-    });
-
     test('dit un échec quand Jira ne répond pas, sans rien perdre de la journée', async ({ page, request }) => {
         await open(page, request, 5, [{ start: '09:00', end: '10:00', ticket: 'PANNE-1' }]);
         await confirmSend(page);
@@ -519,50 +322,6 @@ test.describe('l’envoi sur Jira', () => {
         await expect(page).toHaveURL(/\/reglages$/);
     });
 
-    test('propose de réessayer une fois le jeton remplacé', async ({ page, request }) => {
-        // L'essai a échoué sur le jeton ; il a été remplacé depuis, et Jira l'accepte.
-        await rewriteSend(page, (send) => ({
-            ...send,
-            state: 'failed',
-            sentAt: null,
-            attemptedAt: { date: workday(12), time: '18:00' },
-            failure: 'refused',
-            outcomes: {},
-        }));
-        await open(page, request, 12);
-
-        await sendButton(page).click();
-        const result = sendWindow(page, "Échec de l'envoi");
-        await expect(result).toContainText("L'envoi a échoué. Jira refuse le jeton enregistré");
-        await expect(result.getByRole('button', { name: "Réessayer l'envoi" })).toBeVisible();
-        await expect(result.getByRole('button', { name: 'Mettre à jour le jeton' })).toHaveCount(0);
-    });
-
-    test('ne propose rien pour une journée sans ticket', async ({ page, request }) => {
-        await open(page, request, 7, [{ start: '12:00', end: '13:00' }]);
-
-        await expect(sendButton(page)).toHaveAttribute('aria-disabled', 'true');
-        await sendButton(page).hover();
-        await expect(page.getByRole('tooltip')).toHaveText('Rien à envoyer pour ce jour');
-        await sendButton(page).click({ force: true });
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-    });
-
-    test.describe('dans un onglet en retard', () => {
-        test.use({ expectedErrors: [refusedWith(409)] });
-
-        test('n’envoie rien d’une journée changée ailleurs', async ({ page, request }) => {
-            const date = await open(page, request, 8);
-            await writeDay(request, date, [{ start: '09:00', end: '09:30', ticket: 'OPS-7' }]);
-
-            await confirmSend(page);
-
-            await expect(message(page)).toContainText("La journée a changé entre-temps. Rien n'a été envoyé.");
-            await expect(page.getByRole('listbox')).toContainText('OPS-7');
-            expect(await receivedWorklogs(request, date)).toEqual([]);
-        });
-    });
-
     test('lance la gerbe vers le haut, la fait retomber, et rien quand le système demande moins de mouvement', async ({
         page,
         request,
@@ -601,22 +360,8 @@ test.describe('l’envoi sur Jira', () => {
             await confirmSend(page);
             await expect(sendButton(page)).toHaveText(/^Envoyé à/);
 
-            await expect(calendarDay(page, date)).toHaveAccessibleName(/, envoyé$/);
+            await expect(cell(page, date)).toHaveAccessibleName(/, envoyé$/);
         });
-    });
-
-    test('ses fenêtres passent le contrôle d’accessibilité', async ({ page, request }) => {
-        await open(page, request, 11, [
-            { start: '09:00', end: '10:00', ticket: 'SHOP-482' },
-            { start: '10:00', end: '10:30', ticket: 'FERME-1' },
-        ]);
-        await sendButton(page).click();
-        await expect(sendWindow(page, 'Envoyer sur Jira')).toBeVisible();
-        await expectAccessible(page);
-
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-        await expect(sendWindow(page, 'Envoi partiel')).toBeVisible();
-        await expectAccessible(page);
     });
 });
 
@@ -644,14 +389,6 @@ async function expectTable(window: Locator, short: string, long: string): Promis
         .locator('.truncate')
         .evaluateAll((spans) => spans.map((span) => Math.round(span.getBoundingClientRect().left)));
     expect(new Set(titles.slice(0, 2)).size).toBe(1);
-}
-
-/** Ce qui se dit sous un ticket commence sous sa pastille, que la ligne porte une marque ou non. */
-async function expectUnderChip(window: Locator, ticket: string, line: string): Promise<void> {
-    const row = window.getByRole('listitem').filter({ hasText: ticket });
-    const left = (locator: Locator) => locator.evaluate((node) => Math.round(node.getBoundingClientRect().left));
-
-    expect(await left(row.getByText(line, { exact: true }))).toBe(await left(row.getByText(ticket, { exact: true })));
 }
 
 /**
@@ -683,8 +420,4 @@ async function confettiSpan(page: Page): Promise<{ top: number; bottom: number }
 
         return top < 0 ? null : { top: box.top + top * ratio, bottom: box.top + bottom * ratio };
     });
-}
-
-function calendarDay(page: Page, date: string): Locator {
-    return page.getByRole('grid').locator(`[data-date="${date}"]`);
 }

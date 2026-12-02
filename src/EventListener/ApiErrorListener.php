@@ -3,6 +3,7 @@
 namespace App\EventListener;
 
 use App\Api\ApiError;
+use App\Api\Refusal;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
@@ -13,7 +14,8 @@ use Symfony\Component\Validator\Exception\ValidationFailedException;
 
 /**
  * Les refus de l'API, en JSON : un code, et pour une saisie refusée, un message par
- * champ, à afficher sous lui.
+ * champ, à afficher sous lui. Ceux de DayTrack (Refusal) se disent eux-mêmes ; ceux de
+ * Symfony, par leur statut et les violations de leur validation.
  *
  * Seuls les refus prévus passent ici. Une erreur du serveur garde la page d'erreur
  * de Symfony, qui ne dit rien de ce qu'elle contient hors du développement.
@@ -25,6 +27,12 @@ final readonly class ApiErrorListener
     {
         $exception = $event->getThrowable();
         if (!$exception instanceof HttpExceptionInterface || !str_starts_with($event->getRequest()->getPathInfo(), '/api/')) {
+            return;
+        }
+
+        if ($exception instanceof Refusal) {
+            $event->setResponse(new JsonResponse($exception->body(), $exception->getStatusCode()));
+
             return;
         }
 

@@ -88,6 +88,14 @@ final class JiraClientTest extends TestCase
         self::assertSame(JiraFailure::MissingScope, $this->connect('https://jira', Catalog::V1_SCOPED_TOKEN));
     }
 
+    public function testLesPerimetresDemandesSontCeuxQueLEcranFaitCocher(): void
+    {
+        $json = file_get_contents(__DIR__.'/../cases/jira-scopes.json');
+        self::assertIsString($json);
+
+        self::assertSame(self::arrayAt(json_decode($json, true, flags: \JSON_THROW_ON_ERROR), 'scopes'), JiraClient::SCOPES);
+    }
+
     public function testLesPerimetresQuiManquentSeNommentSansRienEcrire(): void
     {
         $gateway = self::GATEWAY.'/ex/jira/'.Catalog::CLOUD_ID;
@@ -250,21 +258,22 @@ final class JiraClientTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{int, string, WriteOutcome}>
+     * @return iterable<string, array{int, string, WriteOutcome|JiraFailure}>
      */
     public static function writeAnswers(): iterable
     {
         yield 'enregistrée' => [201, '{}', WriteOutcome::Done];
         yield 'refusée pour ce ticket' => [400, '{"errorMessages":["Time Tracking is disabled"]}', WriteOutcome::Rejected];
         yield 'interdite à ce compte' => [403, '{"errorMessages":["You do not have permission"]}', WriteOutcome::Rejected];
-        yield 'jeton refusé' => [401, '{"errorMessages":["Client must be authenticated"]}', WriteOutcome::Refused];
-        yield 'périmètre manquant' => [401, '{"code":401,"message":"Unauthorized; scope does not match"}', WriteOutcome::MissingScope];
+        yield 'jeton refusé' => [401, '{"errorMessages":["Client must be authenticated"]}', JiraFailure::Refused];
+        yield 'périmètre manquant' => [401, '{"code":401,"message":"Unauthorized; scope does not match"}', JiraFailure::MissingScope];
+        yield 'périmètre manquant, par un 403' => [403, '{"code":403,"message":"Unauthorized; scope does not match"}', JiraFailure::MissingScope];
         yield 'ticket introuvable' => [404, '{"errorMessages":["Issue does not exist"]}', WriteOutcome::NotFound];
         yield 'panne, peut-être enregistrée' => [500, '{}', WriteOutcome::Unknown];
     }
 
     #[DataProvider('writeAnswers')]
-    public function testChaqueReponseAUnAjoutDitCeQuIlADonne(int $status, string $body, WriteOutcome $expected): void
+    public function testChaqueReponseAUnAjoutDitCeQuIlADonne(int $status, string $body, WriteOutcome|JiraFailure $expected): void
     {
         $client = new JiraClient(new MockHttpClient(new MockResponse($body, ['http_code' => $status])), self::GATEWAY, new NativeClock());
 

@@ -29,7 +29,7 @@ import {
 import * as Quarter from './quarter';
 import { detach, followRhythm, keepingOccurrences, type RecurrenceRule, type SeenRecurrence } from './recurrence';
 import type { Refused, Violation } from '../serverApi';
-import type { Selection } from './selection';
+import { type Selection, selectQuarters } from './selection';
 import type { TabStorage } from './tabStore';
 
 export type WriteResult =
@@ -131,7 +131,15 @@ export type Outcome =
     /** Le groupe collé déborderait après 20:00 : rien n'est collé. */
     | { readonly kind: 'overflow' }
     /** Le geste attendait derrière un geste refusé, ou la journée a été quittée : il n'est pas parti. */
-    | { readonly kind: 'abandoned' };
+    | { readonly kind: 'abandoned' }
+    /** À son tour, le geste pose d'abord la question d'une récurrence (Asks) : rien n'est écrit. */
+    | { readonly kind: 'asks' };
+
+/**
+ * Un geste qui, à son tour dans la file, pose la question d'une récurrence au lieu d'écrire :
+ * jugé sur la journée enregistrée, telle que les gestes d'avant l'ont laissée.
+ */
+export type Asks = (day: DayState) => boolean;
 
 /** Ce qu'est devenu un envoi sur Jira : ce qui est arrivé se lit dans l'état d'envoi de la journée. */
 export type SendOutcome =
@@ -143,12 +151,6 @@ export type SendOutcome =
     /** Le serveur n'a pas répondu : l'envoi a pu partir. L'écran montre ce que la base dit, s'il a pu la relire. */
     | { readonly kind: 'failed' }
     | { readonly kind: 'abandoned' };
-
-export interface PasteOutcome {
-    readonly outcome: Outcome;
-    /** Les quarts d'heure collés, que la sélection devient ; aucun si rien n'a été collé. */
-    readonly pasted: readonly number[];
-}
 
 export interface SessionSnapshot {
     readonly day: DayState;
@@ -180,6 +182,7 @@ const CONFLICT: Outcome = { kind: 'conflict' };
 const NOTHING: Outcome = { kind: 'nothing' };
 const OVERFLOW: Outcome = { kind: 'overflow' };
 const ABANDONED: Outcome = { kind: 'abandoned' };
+const ASKS: Outcome = { kind: 'asks' };
 
 /**
  * Une journée affichée, et tout ce qui la lit ou l'écrit : les gestes, copier, couper,
@@ -190,7 +193,9 @@ const ABANDONED: Outcome = { kind: 'abandoned' };
  * puis se calcule sur la journée enregistrée, si bien qu'un double clic ou une Entrée
  * répétée ne change rien la seconde fois, et qu'une copie faite juste après un geste
  * le contient. Un geste refusé n'est pas rejoué, et ceux qui attendaient derrière lui
- * sont abandonnés : ils partaient d'une journée qui n'était plus la bonne.
+ * sont abandonnés : ils partaient d'une journée qui n'était plus la bonne. De même derrière
+ * un geste qui, à son tour, pose la question d'une récurrence (Asks) : ils partaient d'une
+ * journée où il était fait.
  *
  * Une session ne sert qu'un jour, et s'ouvre par DaySessions. Quand l'écran change de
  * jour, elle se ferme : ce qui était déjà en file finit de s'enregistrer, un nouveau
@@ -210,11 +215,18 @@ export class DaySession {
     private snapshot: SessionSnapshot;
     private queue: Promise<unknown> = Promise.resolve();
     private pending = 0;
-    /** Avance à chaque refus : les gestes qui attendaient derrière lui sont abandonnés. */
+    /**
+     * Avance à chaque refus, et à chaque geste qui pose la question à son tour : les gestes qui
+     * attendaient derrière lui sont abandonnés.
+     */
     private epoch = 0;
+    /** Avance à chaque refus seulement (refusals). */
+    private refused = 0;
     /** Avance à chaque relecture qui trouve la journée changée ailleurs (seen). */
     private rereads = 0;
     private closed = false;
+    /** Chaque sélection sur laquelle un collage a abouti, et ce qu'il y a collé (settledSelection). */
+    private readonly pastes = new WeakMap<Selection, Selection>();
 
     constructor(day: DayState, api: DayApi, memory: TabMemory) {
         this.date = day.date;
@@ -254,10 +266,11 @@ export class DaySession {
     /**
      * Combien de gestes ont été refusés sur cette journée : ce qui attendait derrière un
      * refus, hors de la file — une fenêtre qui attend pour s'ouvrir —, y renonce comme les
-     * gestes qu'elle abandonne.
+     * gestes qu'elle abandonne. Une question posée à son tour n'en est pas un : une fenêtre
+     * demandée après le geste l'emporte sur elle.
      */
     refusals(): number {
-        return this.epoch;
+        return this.refused;
     }
 
     /**
@@ -266,6 +279,18 @@ export class DaySession {
      */
     seen(): number {
         return this.rereads;
+    }
+
+    /**
+     * La sélection telle que les gestes déjà passés dans la file l'ont laissée : ce qu'un collage
+     * a collé remplace celle sur laquelle il a collé. Un geste la lit à son tour, comme la journée :
+     * Suppr juste après Ctrl+V efface ce qui a été collé. Un collage refusé la laisse telle quelle,
+     * et une sélection faite à la main entre-temps n'a rien à suivre.
+     */
+    settledSelection(selection: Selection): Selection {
+        const pasted = this.pastes.get(selection);
+
+        return pasted === undefined ? selection : this.settledSelection(pasted);
     }
 
     /**
@@ -286,21 +311,31 @@ export class DaySession {
         });
     }
 
+    /** Effacer la sélection, ou la convertir en pause, telle que les gestes d'avant l'ont laissée (settledSelection). */
+    fillSelection(selection: Selection, content: Cell, asks: Asks | null = null): Promise<Outcome> {
+        return this.enqueue(
+            this.unlessAsked(asks, ASKS, () => this.write(fill(this.settledSelection(selection).quarters, content))),
+            ABANDONED,
+            this.unseen(STALE),
+        );
+    }
+
     /**
      * Un favori déposé, à son tour dans la file : son ticket sur une fois qui revient du même
      * ticket, sans commentaire, la laisse telle qu'elle est (keepingOccurrences).
      */
-    drop(changes: QuarterChanges): Promise<Outcome> {
-        return this.enqueue(() => this.write(keepingOccurrences(this.day.grid, changes)), ABANDONED, {
-            seen: this.rereads,
-            stale: STALE,
-        });
+    drop(changes: QuarterChanges, asks: Asks | null = null): Promise<Outcome> {
+        return this.enqueue(
+            this.unlessAsked(asks, ASKS, () => this.write(keepingOccurrences(this.day.grid, changes))),
+            ABANDONED,
+            { seen: this.rereads, stale: STALE },
+        );
     }
 
-    /** Copier la sélection, telle qu'elle est une fois les gestes d'avant enregistrés. */
+    /** Copier la sélection, telle qu'elle est une fois les gestes d'avant enregistrés (settledSelection). */
     copy(selection: Selection): Promise<Clipboard | null> {
         return this.enqueue(() => {
-            const copied = copy(this.day.grid, selection);
+            const copied = copy(this.day.grid, this.settledSelection(selection));
             if (copied !== null) {
                 this.memory.clipboard.write(copied);
             }
@@ -345,25 +380,27 @@ export class DaySession {
         );
     }
 
-    /** Couper : copier puis effacer, un seul geste, sur la même journée. */
-    cut(selection: Selection): Promise<Outcome> {
+    /** Couper : copier puis effacer, un seul geste, sur la même journée et la même sélection (settledSelection). */
+    cut(selection: Selection, asks: Asks | null = null): Promise<Outcome> {
         return this.enqueue(
-            () => {
-                const copied = copy(this.day.grid, selection);
+            this.unlessAsked(asks, ASKS, () => {
+                const cutting = this.settledSelection(selection);
+                const copied = copy(this.day.grid, cutting);
                 if (copied === null) {
                     return Promise.resolve(NOTHING);
                 }
                 this.memory.clipboard.write(copied);
 
-                return this.write(fill(selection.quarters, null));
-            },
+                return this.write(fill(cutting.quarters, null));
+            }),
             ABANDONED,
             this.unseen(STALE),
         );
     }
 
     /**
-     * Coller sur la sélection ce que le presse-papier tient à son tour dans la file.
+     * Coller sur la sélection ce que le presse-papier tient à son tour dans la file. Ce qui a été
+     * collé suit alors la sélection (settledSelection).
      *
      * Une récurrence coupée avec les suivantes repart du jour du collage, son bloc et elle dans
      * une seule écriture, au rythme que ce jour permet (followRhythm), et reprend les fois
@@ -374,37 +411,37 @@ export class DaySession {
      *
      * @param today le jour de l'utilisateur ; sans lui, une récurrence ne repart pas
      */
-    paste(selection: Selection, today: string | null = null): Promise<PasteOutcome> {
+    paste(selection: Selection, today: string | null = null, asks: Asks | null = null): Promise<Outcome> {
         return this.enqueue(
-            async () => {
+            this.unlessAsked(asks, ASKS, async () => {
+                const pasting = this.settledSelection(selection);
                 const clipboard = this.memory.clipboard.read();
-                const result = clipboard === null ? null : paste(clipboard, selection);
+                const result = clipboard === null ? null : paste(clipboard, pasting);
                 if (result === null || clipboard === null || result.kind === 'nothing') {
-                    return { outcome: NOTHING, pasted: [] };
+                    return NOTHING;
                 }
                 if (result.kind === 'overflow') {
-                    return { outcome: OVERFLOW, pasted: [] };
+                    return OVERFLOW;
                 }
                 const revived = today === null ? null : this.revival(clipboard, today);
-                if (revived !== null) {
-                    const outcome = await this.withoutCut(
-                        clipboard,
-                        () => this.writeRecurrence(result.changes, revived.rule, null, revived.follows),
-                        revived.follows,
-                    );
-
-                    return { outcome, pasted: outcome.kind === 'saved' ? result.quarters : [] };
+                // Sans récurrence qui repart, le même contenu collé sur une fois qui revient la laisse
+                // telle qu'elle est.
+                const outcome =
+                    revived === null
+                        ? await this.write(keepingOccurrences(this.day.grid, result.changes))
+                        : await this.withoutCut(
+                              clipboard,
+                              () => this.writeRecurrence(result.changes, revived.rule, null, revived.follows),
+                              revived.follows,
+                          );
+                if (outcome.kind === 'saved' || outcome.kind === 'unchanged') {
+                    this.pastes.set(pasting, selectQuarters(result.quarters));
                 }
-                // Le même contenu collé sur une fois qui revient la laisse telle qu'elle est.
-                const outcome = await this.write(keepingOccurrences(this.day.grid, result.changes));
 
-                return {
-                    outcome,
-                    pasted: outcome.kind === 'saved' || outcome.kind === 'unchanged' ? result.quarters : [],
-                };
-            },
-            { outcome: ABANDONED, pasted: [] },
-            this.unseen({ outcome: STALE, pasted: [] }),
+                return outcome;
+            }),
+            ABANDONED,
+            this.unseen(STALE),
         );
     }
 
@@ -518,6 +555,21 @@ export class DaySession {
     close(): void {
         this.closed = true;
         this.listeners.clear();
+    }
+
+    /**
+     * Le geste, à son tour, sauf s'il pose d'abord la question d'une récurrence : il rend alors
+     * `asked`, et ce qui attendait derrière lui est abandonné.
+     */
+    private unlessAsked<T>(asks: Asks | null, asked: T, task: () => Promise<T>): () => Promise<T> {
+        return () => {
+            if (asks?.(this.day) !== true) {
+                return task();
+            }
+            this.epoch += 1;
+
+            return Promise.resolve(asked);
+        };
     }
 
     /** Une coupe passée met ce qu'elle a coupé dans le presse-papier ; refusée, il reste tel quel. */
@@ -852,6 +904,7 @@ export class DaySession {
 
     private refuse(outcome: Outcome): Outcome {
         this.epoch += 1;
+        this.refused += 1;
 
         return outcome;
     }

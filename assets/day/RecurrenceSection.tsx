@@ -6,23 +6,17 @@ import { DayToggle } from '../components/DayToggle';
 import { Field, FieldError } from '../components/Field';
 import { ErrorIcon } from '../components/icons';
 import { RadioGroup } from '../components/RadioGroup';
-import { fallsOn, type Recurrence, type Schedule, timeline } from '../grid/recurrence';
+import { WEEK, weekdayLetter, weekdayTitle } from './calendar';
 import {
-    alternatingWith,
-    draftClash,
-    draftRhythm,
-    draftSkipped,
-    draftUntil,
     type MonthChoice,
     monthChoiceOf,
     monthChoices,
     noDayChosen,
     type Pace,
     type RecurrenceDraft,
-    recurrenceFirstDay,
-    type SeenDay,
     toggleDay,
 } from './recurrenceDraft';
+import type { RecurrencePlan } from './recurrencePlan';
 import { saveOnEnter } from './TicketField';
 import {
     alternateLabel,
@@ -34,8 +28,6 @@ import {
     takenRefusal,
     timeLabel,
     timeTile,
-    weekdayLetter,
-    weekdayTitle,
 } from './recurrenceText';
 
 /** Le champ date ne va pas au-delà d'une année de quatre chiffres. */
@@ -51,18 +43,16 @@ const EVERY_WEEKS = [2, 3, 4] as const;
  * du mois, « Jusqu'au », les cinq prochaines fois à la teinte du ticket, et la phrase qui dit
  * le rythme.
  *
- * Les prochaines fois se calculent comme le serveur posera (assets/grid/recurrence.ts) :
- * après le jour affiché et après aujourd'hui. Un créneau qu'une autre récurrence prend déjà
- * se dit dessous, chaque fois prise marquée « Pris », avant même d'enregistrer ; le serveur
- * le refuse de même.
+ * Les prochaines fois se calculent comme le serveur posera (recurrencePlan) : après le jour
+ * affiché et après aujourd'hui. Un créneau qu'une autre récurrence prend déjà se dit dessous,
+ * chaque fois prise marquée « Pris », avant même d'enregistrer ; le serveur le refuse de même.
  */
 export function RecurrenceSection({
     draft,
-    day,
+    plan,
+    date,
+    workingDays,
     today,
-    linked,
-    start,
-    end,
     tint,
     from,
     minimum,
@@ -75,17 +65,12 @@ export function RecurrenceSection({
     onEnter,
 }: {
     draft: RecurrenceDraft;
-    /**
-     * Le jour du bloc, ses jours travaillés, les récurrences que la journée a lues, et les jours à
-     * venir déjà envoyés : elle ne s'y posera pas, et ses prochaines fois ne les montrent pas.
-     */
-    day: SeenDay;
+    /** Ce qu'elle montre de la case réglée ainsi : sa plage, ses prochaines fois, le créneau pris, l'alternance. */
+    plan: RecurrencePlan;
+    /** Le jour du bloc, et les jours travaillés des réglages : seuls eux se choisissent. */
+    date: string;
+    workingDays: readonly number[];
     today: string;
-    /** La récurrence du bloc, s'il revient : ce qu'on règle la remplace, et ne se juge pas contre elle. */
-    linked: Recurrence | null;
-    /** La plage que la phrase dit, en minutes : celle de la récurrence du bloc, ou du bloc s'il n'en porte pas. */
-    start: number;
-    end: number;
     /** La teinte du ticket tapé, ou « pause » ; aucune tant que Jira ne l'a pas dite. */
     tint: string | null;
     /** D'où part ce qu'on enregistre ; null pour celle d'un bloc qui revient déjà (recurrenceStart). */
@@ -99,7 +84,7 @@ export function RecurrenceSection({
     rhythmRef: RefObject<HTMLInputElement | null>;
     alternateRef: RefObject<HTMLButtonElement | null>;
     onChange: (draft: RecurrenceDraft) => void;
-    /** Entrée dans « Jusqu'au » ou sur le rythme enregistre la fenêtre, comme dans ses autres champs. */
+    /** Entrée sur la case, le rythme ou le jour du mois, ou dans « Jusqu'au », enregistre la fenêtre, comme ailleurs. */
     onEnter: () => void;
 }) {
     const detailId = useId();
@@ -118,30 +103,16 @@ export function RecurrenceSection({
             rhythmRef.current?.focus();
         }
     });
-    const { date, workingDays, settledAhead } = day;
-    // La phrase, les prochaines fois et le créneau pris (draftClash) lisent la même fin.
-    const until = draftUntil(draft);
-    const rhythm = draftRhythm(draft, date, workingDays);
-    const clash = draftClash(draft, linked, day, today, start, end);
-    const ruled: Schedule = { rhythm, firstDay: recurrenceFirstDay(draft, linked, date, today, workingDays), until };
-    // Les fois détachées ou effacées de celle du bloc ne se montrent pas, tant que son rythme
-    // reste le sien ; ni ses fois sur un jour à venir déjà envoyé, qu'aucune récurrence ne change
-    // plus, et où aucune ne prend de créneau.
-    const schedule: Schedule = {
-        ...ruled,
-        skipped: [...draftSkipped(rhythm, linked), ...[...settledAhead].filter((settled) => fallsOn(ruled, settled))],
-    };
-    // Un jour que les réglages ne travaillent plus ne suffit pas : la case ne le montre pas.
+    const { start, end, schedule, times, clash, alternation } = plan;
+    const { rhythm, until } = schedule;
     const noDay = noDayChosen(draft, workingDays);
-    const times = noDay ? [] : timeline(schedule, date > today ? date : today, workingDays);
     const refusal = clash === null ? errors.rhythm : takenRefusal(clash.recurrence);
-    const alternation = clash === null ? alternatingWith(draft, linked, day, today, start, end) : null;
     const note =
         alternation !== null
             ? alternationNote(alternation.recurrence, alternation.weekdays)
             : monthNote(rhythm, workingDays);
     // Jours ISO, du lundi au dimanche : seuls ceux que les réglages travaillent se choisissent.
-    const days = [1, 2, 3, 4, 5, 6, 7].filter((weekday) => workingDays.includes(weekday));
+    const days = WEEK.filter((weekday) => workingDays.includes(weekday));
     const months = monthChoices(draft, date, workingDays);
     const paces: readonly { readonly pace: Pace; readonly label: string }[] = [
         { pace: 'week', label: 'Chaque semaine' },
@@ -171,6 +142,7 @@ export function RecurrenceSection({
                 onChange={(event) => {
                     onChange({ ...draft, on: event.target.checked });
                 }}
+                onKeyDown={saveOnEnter(onEnter)}
             />
             {draft.on && (
                 <div id={detailId} className="flex flex-col gap-4">

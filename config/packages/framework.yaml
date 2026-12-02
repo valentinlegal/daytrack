@@ -20,6 +20,12 @@ framework:
     trusted_proxies: '%env(TRUSTED_PROXIES)%'
     trusted_headers: ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port']
 
+    # Une adresse inconnue n'est pas une panne : elle ne va pas au journal de l'utilisateur,
+    # qui ne garde que les avertissements et les erreurs (monolog.yaml).
+    exceptions:
+        Symfony\Component\HttpKernel\Exception\NotFoundHttpException:
+            log_level: info
+
     http_client:
         scoped_clients:
             # Ce qui part vers Jira : en HTTPS seulement, sans suivre de redirection

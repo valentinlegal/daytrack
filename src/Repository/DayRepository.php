@@ -5,6 +5,7 @@ namespace App\Repository;
 use App\Database\Lockable;
 use App\Database\LocksItsTable;
 use App\Entity\Day;
+use App\Settings\UserSettings;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\Persistence\ManagerRegistry;
@@ -16,7 +17,7 @@ final class DayRepository extends ServiceEntityRepository implements Lockable
 {
     use LocksItsTable;
 
-    public function __construct(ManagerRegistry $registry)
+    public function __construct(ManagerRegistry $registry, private readonly UserSettings $settings)
     {
         parent::__construct($registry, Day::class);
     }
@@ -56,7 +57,7 @@ final class DayRepository extends ServiceEntityRepository implements Lockable
 
     /**
      * Avance la version de la journée, sous le verrou, une fois vérifiée celle que l'onglet
-     * a vue (DayWriter), ou pour ce que les récurrences y posent d'elles-mêmes
+     * a vue (DayOpener), ou pour ce que les récurrences y posent d'elles-mêmes
      * (RecurrencePoser), qu'aucun onglet n'a encore vu. Rend false pour une journée qui n'a
      * pas encore de ligne.
      */
@@ -67,5 +68,23 @@ final class DayRepository extends ServiceEntityRepository implements Lockable
             ['date' => $date],
             ['date' => Types::DATE_IMMUTABLE],
         );
+    }
+
+    /**
+     * La journée de ce jour prête à se remplir, sous le verrou : elle naît avec l'objectif
+     * habituel du moment — à persister —, ou, vide et sans objectif choisi, elle le reprend
+     * comme une journée qui naît. Remplie, elle ne le suivrait plus. Lu sous le verrou, un
+     * objectif habituel changé dans un autre onglet vaut pour elle.
+     */
+    public function toFill(?Day $day, \DateTimeImmutable $date): Day
+    {
+        if (null === $day) {
+            return new Day($date, $this->settings->habitualObjective());
+        }
+        if ($day->followsHabitual()) {
+            $day->objective = $this->settings->habitualObjective();
+        }
+
+        return $day;
     }
 }

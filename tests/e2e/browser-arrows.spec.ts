@@ -1,21 +1,19 @@
 import type { Page } from '@playwright/test';
 
 import { weekdaysFrom, writeDay } from './day';
-import { doubleClickSlot, figures, savedDay, ticketWindow } from './editing';
+import { blocks, clickSlot, doubleClickSlot, figures, message, savedDay, ticketWindow } from './editing';
 import { expect, refusedWith, test } from './fixtures';
-import { holdSend, sendButton, sendWindow } from './send';
 
 /**
  * Les flèches Précédent et Suivant du navigateur, quand elles ne quittent pas l'écran tout
  * de suite : vers les réglages, elles font comme le bouton Réglages, sans recharger la page ;
- * refusées — une fenêtre refusée, un envoi en cours, des réglages refusés —, elles laissent
- * l'historique tel qu'il était.
+ * refusées par des réglages refusés, elles laissent l'historique tel qu'il était. Une
+ * fenêtre refusée et un envoi en cours les retiennent de même (tests/e2e/grid-editing.spec.ts,
+ * tests/e2e/send.spec.ts).
  */
 
 /** Les jours de ce fichier : des jours de semaine de novembre 2022, que nul autre ne prend. */
 const workday = weekdaysFrom('2022-11-07');
-
-const SHAPE_REFUSAL = "Un identifiant de ticket s'écrit comme SHOP-482.";
 
 test.use({ expectedErrors: [refusedWith(422)] });
 
@@ -40,10 +38,6 @@ async function watchReloads(page: Page): Promise<() => Promise<boolean>> {
     };
 }
 
-function title(page: Page) {
-    return page.getByRole('heading', { level: 1 });
-}
-
 function settingsTitle(page: Page) {
     return page.getByRole('heading', { name: 'Réglages', level: 1 });
 }
@@ -57,18 +51,6 @@ async function settingsBehind(page: Page, date: string): Promise<void> {
     await page.getByRole('link', { name: 'Retour à la journée' }).click();
     await expect(figures(page)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/${date}$`));
-}
-
-/** Trois jours visités l'un après l'autre par « Jour suivant », puis Précédent : on est sur le deuxième. */
-async function middleOfThree(page: Page, first: string): Promise<void> {
-    await page.goto(`/${first}`);
-    await expect(figures(page)).toBeVisible();
-    for (let index = 0; index < 2; index += 1) {
-        await page.getByRole('button', { name: 'Jour suivant' }).click();
-        await expect(figures(page)).toBeVisible();
-    }
-    await page.goBack();
-    await expect(figures(page)).toBeVisible();
 }
 
 test.describe('la flèche du navigateur vers les réglages, un ticket en cours de saisie', () => {
@@ -92,109 +74,39 @@ test.describe('la flèche du navigateur vers les réglages, un ticket en cours d
         await expect(page).toHaveURL(new RegExp(`/${date}$`));
         await expect(page.getByRole('list', { name: 'Saisies du jour' })).toContainText('SHOP-482');
     });
-
-    test('refusée, la fenêtre reste ouverte avec son message, l’adresse dit la journée, et l’historique ne bouge pas', async ({
-        page,
-        request,
-    }) => {
-        const date = workday(1);
-        await writeDay(request, date, []);
-        await settingsBehind(page, date);
-        const kept = await watchReloads(page);
-        const steps = await page.evaluate(() => history.length);
-
-        await doubleClickSlot(page, '09:00');
-        const ticket = ticketWindow(page).getByLabel('Ticket');
-        await ticket.fill('pas un ticket');
-        await page.goBack();
-
-        await expect(ticket).toHaveAccessibleDescription(SHAPE_REFUSAL);
-        await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        await expect(settingsTitle(page)).toHaveCount(0);
-        expect(await kept()).toBe(true);
-        expect(await page.evaluate(() => history.length)).toBe(steps);
-
-        // Corrigée, Précédent mène toujours aux réglages, puis Suivant au jour.
-        await ticket.fill('SHOP-482');
-        await page.goBack();
-        await expect(settingsTitle(page)).toBeVisible();
-        await page.goForward();
-        await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        await expect(page.getByRole('list', { name: 'Saisies du jour' })).toContainText('SHOP-482');
-        expect(await kept()).toBe(true);
-    });
-
-    test('pendant un envoi, rien ne s’ouvre et l’historique ne bouge pas', async ({ page, request }) => {
-        const date = workday(2);
-        await writeDay(request, date, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }], 60);
-        await settingsBehind(page, date);
-        const release = await holdSend(page, date);
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-        await expect(sendButton(page)).toHaveText('Envoi en cours');
-
-        await page.goBack();
-        await expect(page).toHaveURL(new RegExp(`/${date}$`));
-        await expect(settingsTitle(page)).toHaveCount(0);
-
-        await release();
-        await expect(sendButton(page)).not.toHaveText('Envoi en cours');
-        await page.goBack();
-        await expect(settingsTitle(page)).toBeVisible();
-    });
 });
 
-test.describe('Suivant du navigateur refusé, puis Précédent', () => {
-    test('par une fenêtre refusée : Précédent mène au jour d’où l’on venait', async ({ page, request }) => {
-        const [first, second, third] = [workday(3), workday(4), workday(5)];
-        for (const date of [first, second, third]) {
-            await writeDay(request, date, []);
-        }
-        await middleOfThree(page, first);
-        await expect(page).toHaveURL(new RegExp(`/${second}$`));
+test.describe('la flèche du navigateur vers les réglages, un geste en route qui échoue', () => {
+    // L'effacement échoue : le navigateur l'écrit dans la console.
+    test.use({ expectedErrors: [/the server responded with a status of 500/] });
 
-        await doubleClickSlot(page, '09:00');
-        const ticket = ticketWindow(page).getByLabel('Ticket');
-        await ticket.fill('pas un ticket');
-        await page.goForward();
-        await expect(ticket).toHaveAccessibleDescription(SHAPE_REFUSAL);
-        await expect(page).toHaveURL(new RegExp(`/${second}$`));
-        await page.keyboard.press('Escape');
-        await expect(ticketWindow(page)).toHaveCount(0);
+    test('attend son refus, et garde la journée, qui le dit', async ({ page, request }) => {
+        const date = workday(1);
+        await writeDay(request, date, [{ start: '09:00', end: '09:15', ticket: 'SHOP-482' }]);
+        await settingsBehind(page, date);
+        const kept = await watchReloads(page);
+        // L'effacement attend qu'on le relâche, puis échoue.
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.route(`**/api/days/${date}/slots`, async (route) => {
+            await held;
+            await route.fulfill({ status: 500, body: '' });
+        });
 
+        await clickSlot(page, '09:00');
+        await page.keyboard.press('Delete');
         await page.goBack();
-        await expect(page).toHaveURL(new RegExp(`/${first}$`));
-        await expect(title(page)).toContainText(String(Number(first.slice(-2))));
-        await page.goForward();
-        await expect(page).toHaveURL(new RegExp(`/${second}$`));
-        await page.goForward();
-        await expect(page).toHaveURL(new RegExp(`/${third}$`));
-        await expect(title(page)).toContainText(String(Number(third.slice(-2))));
-    });
+        // La journée attend l'effacement, comme le bouton Réglages.
+        await expect(page.getByRole('button', { name: 'Réglages' })).toHaveAttribute('aria-busy', 'true');
+        release();
 
-    test('par un envoi en cours : Précédent mène au jour d’où l’on venait', async ({ page, request }) => {
-        const [first, second, third] = [workday(6), workday(7), workday(8)];
-        for (const date of [first, third]) {
-            await writeDay(request, date, []);
-        }
-        await writeDay(request, second, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }], 60);
-        await middleOfThree(page, first);
-        await expect(page).toHaveURL(new RegExp(`/${second}$`));
-        const release = await holdSend(page, second);
-        await sendButton(page).click();
-        await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-        await expect(sendButton(page)).toHaveText('Envoi en cours');
-
-        await page.goForward();
-        await expect(page).toHaveURL(new RegExp(`/${second}$`));
-        await release();
-        await expect(sendButton(page)).not.toHaveText('Envoi en cours');
-
-        await page.goBack();
-        await expect(page).toHaveURL(new RegExp(`/${first}$`));
-        await page.goForward();
-        await page.goForward();
-        await expect(page).toHaveURL(new RegExp(`/${third}$`));
+        await expect(message(page)).toHaveText(/L'enregistrement n'a pas abouti\. Réessayez\./);
+        await expect(page).toHaveURL(new RegExp(`/${date}$`));
+        await expect(settingsTitle(page)).toHaveCount(0);
+        await expect(blocks(page)).toHaveCount(1);
+        expect(await kept()).toBe(true);
     });
 });
 

@@ -6,6 +6,12 @@ use App\Day\UserCalendar;
 use App\Dev\Jira\Catalog;
 use App\Entity\EmptyDayWatch;
 use App\Jira\JiraClient;
+use App\Repository\DayRepository;
+use App\Repository\EmptyDayWatchRepository;
+use App\Repository\FavoriteRepository;
+use App\Repository\JiraConnectionRepository;
+use App\Repository\SettingsRepository;
+use App\Repository\V1ImportRepository;
 use App\Tests\Support\DayApi;
 use App\Tests\Support\JiraApi;
 use App\Tests\Support\V1Base;
@@ -666,7 +672,20 @@ final class V1ImporterTest extends WebTestCase
         $jira = $container->get(JiraClient::class);
         $calendar = $container->get(UserCalendar::class);
 
-        return new V1Importer($entityManager, $this->cipher(), $jira, $calendar, $clock ?? Clock::get(), $path);
+        return new V1Importer(
+            $entityManager,
+            $container->get(V1ImportRepository::class),
+            $container->get(EmptyDayWatchRepository::class),
+            $container->get(DayRepository::class),
+            $container->get(FavoriteRepository::class),
+            $container->get(JiraConnectionRepository::class),
+            $container->get(SettingsRepository::class),
+            $this->cipher(),
+            $jira,
+            $calendar,
+            $clock ?? Clock::get(),
+            $path,
+        );
     }
 
     /** Une journée pleine le lundi : le jeudi et le vendredi d'avant restent vides, comme des congés. */

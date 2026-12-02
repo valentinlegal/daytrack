@@ -1,5 +1,5 @@
-import type { DayState } from '../grid/day';
-import { reaches } from '../grid/recurrence';
+import { type DayState, reachingRecurrence } from '../grid/day';
+import type { Block } from '../grid/grid';
 import { isWorkingDay, weekdayName } from './calendar';
 
 /** Ce qui décide si la grille d'un jour est fermée à la saisie. */
@@ -47,10 +47,14 @@ export function staysOpen(day: DayState | null): boolean {
     }
     const closed = !day.working || day.declaredOff;
 
-    return day.grid.blocks().some((block) => {
-        const id = block.content.recurrence;
-        const recurrence = id === null ? undefined : day.recurrences.get(id);
+    return day.grid.blocks().some((block) => closed || !removedByDayOff(day, block));
+}
 
-        return closed || recurrence === undefined || !reaches(recurrence, day.date);
-    });
+/**
+ * Un objectif à 0h00 retire ce bloc : une récurrence qui va encore jusqu'à ce jour l'y a posé,
+ * ou l'y prévoit — sa flèche le dit. Le serveur le retire de même (src/Entity/Day.php,
+ * withdrawOccurrences), sur les cas de tests/cases/recurrence-rules.json.
+ */
+export function removedByDayOff(day: DayState, block: Block): boolean {
+    return reachingRecurrence(day, block.content.recurrence) !== null;
 }

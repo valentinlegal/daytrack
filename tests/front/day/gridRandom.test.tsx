@@ -12,7 +12,6 @@ import {
     expectShownOnceSaved,
     expectSound,
     linkedButEnded,
-    MAX_STEPS,
     seeds,
     startModel,
     steps,
@@ -75,60 +74,55 @@ afterEach(() => {
 });
 
 describe('des gestes de la grille qui se croisent, tirés au hasard', () => {
-    it(
-        'laissent la base telle que le modèle l’attend, la grille telle que la base, et rien en route',
-        async () => {
-            await fc.assert(
-                fc.asyncProperty(
-                    seeds,
-                    earlier,
-                    steps,
-                    fc.constantFrom(DATE, TOMORROW, EVE),
-                    async (recurrences, drawnEarlier, drawn, today) => {
-                        // Un jour à venir, une saisie d'avant ne se joue que hors de leurs plages (apart).
-                        const before =
-                            today === EVE
-                                ? apart([...recurrences, ...drawnEarlier]).slice(recurrences.length)
-                                : drawnEarlier;
-                        const bench = mountGrid({ top: 480, recurrences, earlier: before, today });
-                        const model = startModel(bench);
-                        try {
+    it('laissent la base telle que le modèle l’attend, la grille telle que la base, et rien en route', async () => {
+        await fc.assert(
+            fc.asyncProperty(
+                seeds,
+                earlier,
+                steps,
+                fc.constantFrom(DATE, TOMORROW, EVE),
+                async (recurrences, drawnEarlier, drawn, today) => {
+                    // Un jour à venir, une saisie d'avant ne se joue que hors de leurs plages (apart).
+                    const before =
+                        today === EVE
+                            ? apart([...recurrences, ...drawnEarlier]).slice(recurrences.length)
+                            : drawnEarlier;
+                    const bench = mountGrid({ top: 480, recurrences, earlier: before, today });
+                    const model = startModel(bench);
+                    try {
+                        expectSound(bench);
+                        for (const step of drawn) {
+                            await take(bench, model, step);
+                            expectShownOnceSaved(bench);
                             expectSound(bench);
-                            for (const step of drawn) {
-                                await take(bench, model, step);
-                                expectShownOnceSaved(bench);
-                                expectSound(bench);
-                            }
-                            const menus = bench.menus.length;
-                            await bench.drain();
-
-                            expect(differences(bench, model)).toEqual([]);
-                            expect(bench.shown()).toEqual(bench.slow.ranges());
-                            expect(bench.editing.window).toBeNull();
-                            expect(bench.menus).toHaveLength(menus);
-                            expect(bench.snapshot().busy).toBe(false);
-                            expect(bench.slow.count + bench.jira.count).toBe(0);
-                            expect(linkedButEnded(bench)).toEqual([]);
-
-                            // Tout annuler, un geste après l'autre, chacun une fois le précédent arrivé.
-                            for (let undone = 0; model.undo.length > 0 && undone < 60; undone += 1) {
-                                bench.undo();
-                                rewind(model, 'undo');
-                                await bench.drain();
-                                expectSound(bench);
-                            }
-                            expect(differences(bench, model)).toEqual([]);
-                            expect(bench.shown()).toEqual(bench.slow.ranges());
-                            expect(aliveAfterUndoingAll(bench, model)).toEqual([]);
-                        } finally {
-                            unmountAll();
                         }
-                    },
-                ),
-                { numRuns: RUNS },
-            );
-            // Une machine lente, FC_RUNS ou FC_STEPS allongent la suite : son délai la suit.
-        },
-        Math.max(30_000, RUNS * MAX_STEPS * 3),
-    );
+                        const menus = bench.menus.length;
+                        await bench.drain();
+
+                        expect(differences(bench, model)).toEqual([]);
+                        expect(bench.shown()).toEqual(bench.slow.ranges());
+                        expect(bench.editing.window).toBeNull();
+                        expect(bench.menus).toHaveLength(menus);
+                        expect(bench.snapshot().busy).toBe(false);
+                        expect(bench.slow.count + bench.jira.count).toBe(0);
+                        expect(linkedButEnded(bench)).toEqual([]);
+
+                        // Tout annuler, un geste après l'autre, chacun une fois le précédent arrivé.
+                        for (let undone = 0; model.undo.length > 0 && undone < 60; undone += 1) {
+                            bench.undo();
+                            rewind(model, 'undo');
+                            await bench.drain();
+                            expectSound(bench);
+                        }
+                        expect(differences(bench, model)).toEqual([]);
+                        expect(bench.shown()).toEqual(bench.slow.ranges());
+                        expect(aliveAfterUndoingAll(bench, model)).toEqual([]);
+                    } finally {
+                        unmountAll();
+                    }
+                },
+            ),
+            { numRuns: RUNS },
+        );
+    });
 });

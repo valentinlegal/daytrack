@@ -46,11 +46,13 @@ export function readObjective(text: string): ObjectiveReading {
 }
 
 /**
- * − et + : le quart d'heure d'avant ou d'après, sans sortir des bornes. Une durée hors
- * du quart d'heure va au plus proche dans le sens demandé : 8h10 donne 8h00 ou 8h15.
+ * − et + sur ce qui est tapé : le quart d'heure d'avant ou d'après, sans sortir des
+ * bornes. Une durée hors du quart d'heure va au plus proche dans le sens demandé : 8h10
+ * donne 8h00 ou 8h15. Ce qui n'est pas une durée part de l'objectif enregistré.
  */
-export function stepObjective(minutes: number, step: -1 | 1): number {
-    const quarters = minutes / Quarter.MINUTES;
+export function stepObjective(text: string, saved: number, step: -1 | 1): number {
+    const reading = readObjective(text);
+    const quarters = (reading.kind === 'format' ? saved : reading.minutes) / Quarter.MINUTES;
     const next = ((step > 0 ? Math.floor(quarters) : Math.ceil(quarters)) + step) * Quarter.MINUTES;
 
     return Math.min(Math.max(next, 0), MAX_OBJECTIVE);

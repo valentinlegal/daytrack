@@ -857,9 +857,14 @@ class WatchedServer extends FakeDayServer {
     override send(date: string, version: number): SendResult {
         const shown = this.at(date, version);
         const result = super.send(date, version);
-        const sent = forJira(this.saved(date).grid);
         const seen = forJira(shown?.grid ?? this.saved(date).grid);
-        if (result.status === 'done' && JSON.stringify(sent) !== JSON.stringify(seen)) {
+        // Envoyée, la journée garde pour de bon ce que l'écran montrait. Renvoyée sans ticket, elle
+        // vide Jira et se rouvre (SendClosure::reopen) : rien ne part, et ce que ses récurrences y
+        // attendent encore redevient prévu, sans s'écrire — l'écran n'y montrait aucun ticket.
+        const [sent, expected] = result.day.settledAhead.has(date)
+            ? [forJira(this.saved(date).grid), seen]
+            : [[], seen.filter(([, , kind]) => kind === 'work')];
+        if (result.status === 'done' && JSON.stringify(sent) !== JSON.stringify(expected)) {
             this.sentOtherwise.push(`envoyé ${JSON.stringify(sent)}, montré ${JSON.stringify(seen)}`);
         }
 
@@ -957,6 +962,15 @@ async function answerAsked(bench: Bench, answer: AheadAnswer): Promise<void> {
     await bench.settle();
 }
 
+/**
+ * Le geste peut-il poser la question d'une récurrence ? Sur la journée qu'on voit (`shown`), ou, à
+ * son tour, sur celle que laissent la fenêtre ouverte et les gestes encore en route : à juger
+ * avant le geste.
+ */
+function mayAsk(bench: Bench, shown: boolean): boolean {
+    return shown || bench.editing.window !== null || bench.snapshot().busy;
+}
+
 /** Coller ce que le presse-papier de la journée affichée tient poserait-il la question « Allonger » ? */
 function pasteExtends(bench: Bench, quarters: readonly number[]): boolean {
     const clipboard = bench.session.clipboard();
@@ -975,13 +989,13 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
         case 'clear': {
             const quarters = spanOf(step.from, step.length);
             bench.select(quarters);
-            // L'écran en décide sur la journée qu'il montre, puis la juge sur la journée
-            // enregistrée : la fenêtre attend les gestes d'avant pour s'ouvrir.
             const { day } = bench.snapshot();
             const head = bench.editing.selection.head;
-            const asks =
+            const asks = mayAsk(
+                bench,
                 (selectionErase(day, quarters, bench.today, head) ?? selectionShorten(day, quarters, bench.today)) !==
-                null;
+                    null,
+            );
             bench.press('Delete');
             if (asks) {
                 await answerAsked(bench, step.answer);
@@ -991,8 +1005,10 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
         case 'cut': {
             const quarters = step.span ?? spanOf(step.from, step.length);
             bench.select(quarters);
-            const asks =
-                selectionCut(bench.snapshot().day, quarters, bench.today, bench.editing.selection.head) !== null;
+            const asks = mayAsk(
+                bench,
+                selectionCut(bench.snapshot().day, quarters, bench.today, bench.editing.selection.head) !== null,
+            );
             bench.press('x', { ctrlKey: true });
             if (asks) {
                 await answerAsked(bench, step.answer);
@@ -1020,7 +1036,7 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
                 await bench.settle();
             }
             bench.click(step.to);
-            const asks = pasteExtends(bench, [step.to]);
+            const asks = mayAsk(bench, pasteExtends(bench, [step.to]));
             bench.press('v', { ctrlKey: true });
             if (asks) {
                 await answerAsked(bench, step.answer);
@@ -1028,12 +1044,11 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
             break;
         }
         case 'drop': {
-            // Une fenêtre encore ouverte s'enregistre d'abord : le favori n'en décide qu'après, sur
-            // la journée enregistrée, où la question « Allonger » peut alors s'ouvrir.
-            const asks =
-                bench.editing.window !== null ||
+            const asks = mayAsk(
+                bench,
                 gestureExtension(bench.snapshot().day, dropTicket(step.ticket, step.at), bench.today, 'replace') !==
-                    null;
+                    null,
+            );
             bench.dropFavorite(step.ticket, step.at);
             if (asks) {
                 await answerAsked(bench, step.answer);
@@ -1064,7 +1079,7 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
             bench.press('c', { ctrlKey: true });
             await bench.settle();
             bench.select(quarters);
-            const asks = pasteExtends(bench, quarters);
+            const asks = mayAsk(bench, pasteExtends(bench, quarters));
             bench.press('v', { ctrlKey: true });
             if (asks) {
                 await answerAsked(bench, step.answer);
@@ -1156,96 +1171,105 @@ async function playAhead(bench: Bench, seeds: readonly string[], step: AheadStep
 const RUNS = Number(process.env.FC_RUNS ?? 200);
 
 describe('des gestes tirés au hasard sur un jour à venir', () => {
-    it(
-        'laissent la grille telle que le serveur la montre, saisies et fois prévues, sans rien qu’il refuse ni rien en route',
-        async () => {
-            await fc.assert(
-                fc.asyncProperty(aheadSeeds, aheadSteps, async (recurrences, drawn) => {
-                    const server = new WatchedServer();
-                    const bench = mountGrid({
-                        recurrences,
-                        crossing: true,
-                        top: 480,
-                        today: EVE,
-                        slow: new SlowServer(server),
-                    });
-                    const seeds = seeded(bench);
-                    // Deux récurrences de départ qui se croisent : annuler l'arrêt de l'une la
-                    // ramènerait sur le créneau de l'autre, ce que le serveur refuse désormais.
-                    const [first, second] = recurrences;
-                    const crossing =
-                        first !== undefined &&
-                        second !== undefined &&
-                        minutes(first.start) < minutes(second.end) &&
-                        minutes(second.start) < minutes(first.end);
-                    const start = bench.shown();
-                    const undoRefusals = refusalsOfRewinds(bench);
-                    try {
-                        let foreign = false;
-                        for (const step of drawn) {
-                            foreign = (await playAhead(bench, seeds, step)) || foreign;
-                            expectShownOnceSaved(bench);
-                        }
-                        await bench.drain();
-                        const calm =
-                            !foreign &&
-                            !crossing &&
-                            drawn.every((step) => step.type !== 'objective' && step.type !== 'send');
+    it('laissent la grille telle que le serveur la montre, saisies et fois prévues, sans rien qu’il refuse ni rien en route', async () => {
+        await fc.assert(
+            fc.asyncProperty(aheadSeeds, aheadSteps, async (recurrences, drawn) => {
+                const server = new WatchedServer();
+                const bench = mountGrid({
+                    recurrences,
+                    crossing: true,
+                    top: 480,
+                    today: EVE,
+                    slow: new SlowServer(server),
+                });
+                const seeds = seeded(bench);
+                // Deux récurrences de départ qui se croisent : annuler l'arrêt de l'une la
+                // ramènerait sur le créneau de l'autre, ce que le serveur refuse désormais.
+                const [first, second] = recurrences;
+                const crossing =
+                    first !== undefined &&
+                    second !== undefined &&
+                    minutes(first.start) < minutes(second.end) &&
+                    minutes(second.start) < minutes(first.end);
+                const start = bench.shown();
+                const undoRefusals = refusalsOfRewinds(bench);
+                try {
+                    let foreign = false;
+                    for (const step of drawn) {
+                        foreign = (await playAhead(bench, seeds, step)) || foreign;
+                        expectShownOnceSaved(bench);
+                    }
+                    await bench.drain();
+                    const calm =
+                        !foreign &&
+                        !crossing &&
+                        drawn.every((step) => step.type !== 'objective' && step.type !== 'send');
 
-                        // Personne d'autre n'a rien changé : la grille montre déjà ce que le serveur montre.
-                        if (!foreign) {
-                            expect(bench.shown()).toEqual(bench.slow.ranges());
-                        }
-                        // La page y revient, et relit la journée.
-                        bench.comeBack();
-                        await bench.drain();
+                    // Personne d'autre n'a rien changé : la grille montre déjà ce que le serveur montre.
+                    if (!foreign) {
                         expect(bench.shown()).toEqual(bench.slow.ranges());
-                        expect(server.refused).toEqual([]);
-                        expect(server.sentOtherwise).toEqual([]);
-                        expect(bench.editing.window).toBeNull();
-                        expect(bench.snapshot().busy).toBe(false);
-                        expect(bench.slow.count + bench.jira.count).toBe(0);
+                    }
+                    // La page y revient, et relit la journée.
+                    bench.comeBack();
+                    await bench.drain();
+                    expect(bench.shown()).toEqual(bench.slow.ranges());
+                    expect(server.refused).toEqual([]);
+                    expect(server.sentOtherwise).toEqual([]);
+                    expect(bench.editing.window).toBeNull();
+                    expect(bench.snapshot().busy).toBe(false);
+                    expect(bench.slow.count + bench.jira.count).toBe(0);
 
-                        const end = bench.shown();
+                    const end = bench.shown();
 
-                        // Tout annuler, un geste après l'autre, chacun une fois le précédent arrivé.
-                        let undone = 0;
-                        for (; bench.snapshot().canUndo && undone < 60; undone += 1) {
-                            bench.undo();
+                    // Tout annuler, un geste après l'autre, chacun une fois le précédent arrivé.
+                    let undone = 0;
+                    for (; bench.snapshot().canUndo && undone < 60; undone += 1) {
+                        bench.undo();
+                        await bench.drain();
+                        expectShownOnceSaved(bench);
+                    }
+                    expect(bench.shown()).toEqual(bench.slow.ranges());
+                    expect(server.refused).toEqual([]);
+
+                    // Personne d'autre n'a rien écrit, ni l'objectif ni l'envoi n'ont bougé :
+                    // annuler n'a rien refusé, et tout annuler rend la journée de départ — rien
+                    // d'écrit, aucune fois détachée.
+                    if (calm) {
+                        expect(undoRefusals).toEqual([]);
+                        expect(bench.shown()).toEqual(start);
+                        expect(saved(bench)).toEqual([]);
+                        expect(seeds.filter((id) => server.isSkipped(id, DATE))).toEqual([]);
+
+                        // Puis rétablir ce qui vient d'être annulé rend la journée d'avant les
+                        // annulations : chaque geste se refait, aucun ne reste défait.
+                        for (let redone = 0; redone < undone; redone += 1) {
+                            expect(bench.snapshot().canRedo).toBe(true);
+                            bench.undo(true);
                             await bench.drain();
                             expectShownOnceSaved(bench);
                         }
+                        expect(undoRefusals).toEqual([]);
+                        expect(bench.shown()).toEqual(end);
                         expect(bench.shown()).toEqual(bench.slow.ranges());
-                        expect(server.refused).toEqual([]);
-
-                        // Personne d'autre n'a rien écrit, ni l'objectif ni l'envoi n'ont bougé :
-                        // annuler n'a rien refusé, et tout annuler rend la journée de départ — rien
-                        // d'écrit, aucune fois détachée.
-                        if (calm) {
-                            expect(undoRefusals).toEqual([]);
-                            expect(bench.shown()).toEqual(start);
-                            expect(saved(bench)).toEqual([]);
-                            expect(seeds.filter((id) => server.isSkipped(id, DATE))).toEqual([]);
-
-                            // Puis rétablir ce qui vient d'être annulé rend la journée d'avant les
-                            // annulations : chaque geste se refait, aucun ne reste défait.
-                            for (let redone = 0; redone < undone; redone += 1) {
-                                expect(bench.snapshot().canRedo).toBe(true);
-                                bench.undo(true);
-                                await bench.drain();
-                                expectShownOnceSaved(bench);
-                            }
-                            expect(undoRefusals).toEqual([]);
-                            expect(bench.shown()).toEqual(end);
-                            expect(bench.shown()).toEqual(bench.slow.ranges());
-                        }
-                    } finally {
-                        unmountAll();
                     }
-                }),
-                { numRuns: RUNS },
-            );
-        },
-        Math.max(30_000, RUNS * 50),
-    );
+                } finally {
+                    unmountAll();
+                }
+            }),
+            {
+                numRuns: RUNS,
+                // Joué à chaque passage : envoyée, vidée de son ticket, puis renvoyée avec sa seule
+                // pause, la journée vide Jira et se rouvre — la pause redevient prévue.
+                examples: [
+                    [
+                        [
+                            { start: '07:00', end: '07:15', kind: 'pause', ticket: null, comment: null },
+                            { start: '07:15', end: '07:30', kind: 'work', ticket: 'SHOP-1', comment: 'Revue' },
+                        ],
+                        [{ type: 'send' }, { type: 'clear', from: 1, length: 1, answer: 'once' }, { type: 'send' }],
+                    ],
+                ],
+            },
+        );
+    });
 });

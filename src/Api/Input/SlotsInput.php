@@ -3,7 +3,6 @@
 namespace App\Api\Input;
 
 use App\Day\Quarter;
-use App\Day\SlotContent;
 use App\Jira\TicketsExistInJira;
 use App\Recurrence\UntilRewind;
 use Symfony\Component\Uid\Uuid;
@@ -23,6 +22,8 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 #[LinksMatchRecurrences]
 final readonly class SlotsInput implements NamesTickets
 {
+    use ChangesSlots;
+
     /**
      * @param list<SlotChangeInput>  $changes
      * @param list<UntilRewindInput> $recurrences les fins qu'annuler ou rétablir rendent aux récurrences
@@ -91,53 +92,5 @@ final readonly class SlotsInput implements NamesTickets
         if ([] === $this->changes && [] === $this->recurrences) {
             $context->buildViolation('Le geste ne change aucun créneau.')->atPath('changes')->addViolation();
         }
-    }
-
-    #[Assert\Callback]
-    public function validateOverlap(ExecutionContextInterface $context): void
-    {
-        $seen = [];
-        foreach ($this->changes as $index => $change) {
-            foreach ($change->quarters() as $start) {
-                if (isset($seen[$start])) {
-                    $context->buildViolation('Deux créneaux du geste couvrent le même quart d\'heure.')
-                        ->atPath(\sprintf('changes[%d]', $index))
-                        ->addViolation();
-
-                    break;
-                }
-                $seen[$start] = true;
-            }
-        }
-    }
-
-    public function namedTickets(): array
-    {
-        $tickets = [];
-        foreach ($this->changes as $index => $change) {
-            if (SlotChangeInput::WORK === $change->kind && null !== $change->ticket) {
-                $tickets[\sprintf('changes[%d].ticket', $index)] = $change->ticket;
-            }
-        }
-
-        return $tickets;
-    }
-
-    /**
-     * Chaque quart d'heure que le geste nomme, par son début, et ce qu'il devient.
-     *
-     * @return array<int, ?SlotContent>
-     */
-    public function quarters(): array
-    {
-        $quarters = [];
-        foreach ($this->changes as $change) {
-            $content = $change->content();
-            foreach ($change->quarters() as $start) {
-                $quarters[$start] = $content;
-            }
-        }
-
-        return $quarters;
     }
 }

@@ -12,7 +12,7 @@ export interface Measurable {
     readonly contextElement?: Element | undefined;
 }
 
-export type PopoverWidth = 'pop' | 'pop-sm' | 'pop-md' | 'pop-send';
+type PopoverWidth = 'pop' | 'pop-sm' | 'pop-md' | 'pop-send';
 
 // Des classes écrites en entier : Tailwind ne génère que ce qu'il lit.
 const WIDTHS: Record<PopoverWidth, string> = {

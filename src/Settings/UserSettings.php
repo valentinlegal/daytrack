@@ -2,6 +2,8 @@
 
 namespace App\Settings;
 
+use App\Api\ApiError;
+use App\Api\Refusal;
 use App\Database\LockedTransaction;
 use App\Day\Objective;
 use App\Entity\IssueType;
@@ -79,19 +81,16 @@ final readonly class UserSettings
         });
     }
 
-    /** Change la teinte d'un type ; faux s'il n'existe plus. */
-    public function recolor(Uuid $id, Tint $color): bool
+    /**
+     * Change la teinte d'un type.
+     *
+     * @throws Refusal il n'existe plus
+     */
+    public function recolor(Uuid $id, Tint $color): void
     {
-        return $this->transaction->run($this->types, function () use ($id, $color): bool {
-            $type = $this->types->byId($id);
-
-            if (!$type instanceof IssueType) {
-                return false;
-            }
-
+        $this->transaction->run($this->types, function () use ($id, $color): void {
+            $type = $this->types->byId($id) ?? throw new Refusal(ApiError::NotFound);
             $type->color = $color;
-
-            return true;
         });
     }
 

@@ -76,9 +76,9 @@ final readonly class Grid
      * La journée telle qu'elle se montre un jour à venir : ses saisies, et sur les quarts
      * d'heure qu'elles laissent libres, les fois prévues de ses récurrences, chacune à son
      * tour, quart d'heure par quart d'heure. Ce qui est saisi l'emporte, et une fois prévue
-     * ne prend pas le quart d'heure d'une autre placée avant elle. Les tests du navigateur
-     * éprouvent la même règle (tests/front/grid/support.ts, withPlanned) sur les cas de
-     * tests/cases/day-figures.json.
+     * ne prend pas le quart d'heure d'une autre placée avant elle. Le poseur écrit de même le
+     * jour venu (RecurrencePoser::place). Les tests du navigateur éprouvent la même règle
+     * (tests/front/grid/support.ts, withPlanned) sur les cas de tests/cases/day-figures.json.
      *
      * @param list<array{SlotContent, int, int, string}> $planned chaque fois prévue : son contenu, son début, sa fin, sa récurrence
      */

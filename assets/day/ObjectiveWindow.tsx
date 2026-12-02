@@ -10,6 +10,7 @@ import type { DaySession } from '../grid/daySession';
 import { dayFigures } from '../grid/figures';
 import { readObjective, stepObjective } from '../grid/objective';
 import * as Quarter from '../grid/quarter';
+import { firstRefusal } from '../serverApi';
 import { dayLabel, type Tense } from './calendar';
 import { figuresLine } from './figuresLine';
 import { duration } from './format';
@@ -183,7 +184,7 @@ function ObjectiveForm({
             if (closed) {
                 onClose();
             } else if (outcome.kind === 'invalid') {
-                setError(outcome.violations[0]?.message ?? null);
+                setError(firstRefusal(outcome.violations));
                 fieldRef.current?.focus();
             } else {
                 setGeneral(windowRefusal(outcome));
@@ -205,7 +206,7 @@ function ObjectiveForm({
     });
 
     const step = (direction: -1 | 1) => {
-        setText(duration(stepObjective(reading.kind === 'format' ? day.objective : reading.minutes, direction)));
+        setText(duration(stepObjective(text, day.objective, direction)));
         setError(null);
     };
 
@@ -269,9 +270,6 @@ function ObjectiveForm({
                     if (event.key === 'Enter' && !event.repeat) {
                         event.preventDefault();
                         void save();
-                    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                        event.preventDefault();
-                        step(event.key === 'ArrowUp' ? 1 : -1);
                     }
                 }}
             />

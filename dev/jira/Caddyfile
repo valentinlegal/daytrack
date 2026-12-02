@@ -1,13 +1,45 @@
 # Le Jira simulé du développement (compose.yaml, service « jira »). Joint en HTTPS,
-# comme un vrai Jira, avec un certificat signé par l'autorité locale que l'application
-# partage avec lui.
+# comme un vrai Jira, avec un certificat signé par une autorité locale à lui, la seule
+# à laquelle l'application lui fait confiance (JIRA_CA_FILE).
 {
 	skip_install_trust
 	frankenphp
+
+	# Les deux autorités se règlent comme « local » dans frankenphp/Caddyfile. « local »,
+	# celle de localhost, est partagée avec l'application (volume caddy_data) : réglée
+	# autrement ici, l'un des deux la renouvellerait à sa façon.
+	pki {
+		ca local {
+			intermediate_lifetime 365d
+		}
+		ca jira {
+			intermediate_lifetime 365d
+		}
+	}
+
+	# Le certificat de « jira » vit 72 jours, comme celui de localhost, et non 12 h : Caddy
+	# ne le renouvelle qu'à une tournée qui dort avec le poste, et au réveil il serait périmé.
+	cert_issuer internal {
+		ca jira
+		lifetime 72d
+	}
 }
 
-{$SERVER_NAME} {
-	tls internal
+(simulation) {
 	root /app/dev/jira/public
 	php_server
+}
+
+https://jira {
+	import simulation
+}
+
+# Ce que lit le navigateur : le certificat de localhost, comme celui de l'application.
+https://localhost:8444 {
+	tls {
+		issuer internal {
+			lifetime 72d
+		}
+	}
+	import simulation
 }

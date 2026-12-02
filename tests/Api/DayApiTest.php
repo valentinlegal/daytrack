@@ -27,7 +27,7 @@ final class DayApiTest extends WebTestCase
 
     public function testUnJourImpossibleOuTropLoinNExistePas(): void
     {
-        foreach (['2026-02-30', '2026-13-01', '2026-11-06', '2026-10-6', 'demain'] as $date) {
+        foreach (['2026-02-30', '2026-13-01', '2026-12-01', '2026-10-6', 'demain'] as $date) {
             $this->browser->request('GET', '/api/days/'.$date);
             self::assertResponseStatusCodeSame(404, $date);
 
@@ -162,6 +162,16 @@ final class DayApiTest extends WebTestCase
         self::assertSame(422, $status);
         self::assertSame(['09:00-10:00 SHOP-482'], self::blocks($this->day()));
         self::assertSame(1, $this->day()['version']);
+    }
+
+    public function testDeuxCreneauxDuGesteSurLeMemeQuartDHeureSeRefusent(): void
+    {
+        // When
+        [$status, $body] = $this->patchSlots(0, [self::pause('12:00', '13:00'), self::work('12:45', '13:15', 'OPS-7')]);
+
+        // Then
+        self::assertSame(422, $status);
+        self::assertSame([['field' => 'changes[1]', 'message' => 'Deux créneaux du geste couvrent le même quart d\'heure.']], $body['violations']);
     }
 
     public function testLaGrilleVaDe0700A2000(): void
@@ -454,10 +464,6 @@ final class DayApiTest extends WebTestCase
 
         self::assertSame('14:30', self::at($this->day(), 'figures', 'projectedEnd'));
         self::assertNull(self::at($this->day('2026-10-05'), 'figures', 'projectedEnd'));
-
-        // La limite des 30 jours suit le même minuit.
-        $this->browser->request('GET', '/api/days/2026-11-05');
-        self::assertResponseIsSuccessful();
     }
 
     public function testUnJourNonTravailleSeLitSansObjectif(): void

@@ -455,7 +455,7 @@ describe('une saisie d’avant la récurrence, sur un jour à venir', () => {
 });
 
 describe('la case « Récurrence » de Nouveau ticket', () => {
-    it('est décochée à l’ouverture, le jour du bloc choisi : cochée, le bloc revient', async () => {
+    it('est décochée à l’ouverture, le jour du bloc choisi : cochée, le bloc revient par Entrée sur elle', async () => {
         const bench = mountScreen({ top: 540 });
         await openAt(bench, 600);
         expect(checkbox().checked).toBe(false);
@@ -465,7 +465,10 @@ describe('la case « Récurrence » de Nouveau ticket', () => {
         press(checkbox());
         expect(days().pressed).toEqual(['Mardi']);
         expect(dialog().textContent).toContain("Chaque mardi, de\u{a0}10:00 à\u{a0}10:15, à partir d'aujourd'hui.");
-        bench.enter();
+        // Entrée, le curseur sur la case : il y reste quand on la coche à la souris.
+        act(() => {
+            checkbox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
         await bench.drain();
 
         const [created] = bench.slow.server.allRecurrences();

@@ -15,7 +15,7 @@ use Symfony\Component\Uid\Uuid;
  */
 final class RecurrenceRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry)
+    public function __construct(ManagerRegistry $registry, private readonly RecurrenceSkipRepository $skips)
     {
         parent::__construct($registry, Recurrence::class);
     }
@@ -57,39 +57,45 @@ final class RecurrenceRepository extends ServiceEntityRepository
 
     /**
      * Celles qui ont des jours à traiter jusqu'à aujourd'hui : ni retirées, ni finies avant
-     * le premier jour qui leur reste.
+     * le premier jour qui leur reste. La plus ancienne d'abord : le poseur les pose dans cet
+     * ordre.
      *
      * @return list<Recurrence>
      */
     public function due(\DateTimeImmutable $today): array
     {
-        return $this->createQueryBuilder('recurrence')
+        /** @var list<Recurrence> $due */
+        $due = $this->createQueryBuilder('recurrence')
             ->where('recurrence.posedThrough < :today')
             ->andWhere('recurrence.until IS NULL OR recurrence.until > recurrence.posedThrough')
             ->andWhere('recurrence.until IS NULL OR recurrence.until >= recurrence.firstDay')
             ->setParameter('today', $today, Types::DATE_IMMUTABLE)
-            ->orderBy('recurrence.id')
             ->getQuery()
             ->getResult();
+        usort($due, Recurrence::olderFirst(...));
+
+        return $due;
     }
 
     /**
      * Celles qui tombent ce jour-là selon leur rythme, quoi qu'en disent les réglages et
-     * l'objectif du jour.
+     * l'objectif du jour. La plus ancienne d'abord : la prévision les place dans cet ordre.
      *
      * @return list<Recurrence>
      */
     public function fallingOn(\DateTimeImmutable $date): array
     {
+        /** @var list<Recurrence> $candidates */
         $candidates = $this->createQueryBuilder('recurrence')
             ->where('recurrence.firstDay <= :date')
             ->andWhere('recurrence.until IS NULL OR recurrence.until >= :date')
             ->setParameter('date', $date, Types::DATE_IMMUTABLE)
-            ->orderBy('recurrence.id')
             ->getQuery()
             ->getResult();
+        $falling = array_values(array_filter($candidates, static fn (Recurrence $recurrence): bool => $recurrence->fallsOn($date)));
+        usort($falling, Recurrence::olderFirst(...));
 
-        return array_values(array_filter($candidates, static fn (Recurrence $recurrence): bool => $recurrence->fallsOn($date)));
+        return $falling;
     }
 
     /**
@@ -152,7 +158,7 @@ final class RecurrenceRepository extends ServiceEntityRepository
         $day = $date->format('Y-m-d');
 
         return array_values(array_filter(
-            $this->getEntityManager()->getRepository(RecurrenceSkip::class)->findBy(['recurrence' => $recurrence], ['date' => 'ASC']),
+            $this->skips->findBy(['recurrence' => $recurrence], ['date' => 'ASC']),
             static fn (RecurrenceSkip $skip): bool => $skip->date->format('Y-m-d') > $day,
         ));
     }
@@ -251,12 +257,12 @@ final class RecurrenceRepository extends ServiceEntityRepository
     {
         $entityManager = $this->getEntityManager();
         $released = [];
-        foreach ($entityManager->getRepository(RecurrenceSkip::class)->findBy(['date' => $date, 'held' => true]) as $skip) {
+        foreach ($this->skips->findBy(['date' => $date, 'held' => true]) as $skip) {
             $released[] = $skip->recurrence;
             $entityManager->remove($skip);
         }
         // Dans l'ordre où le poseur les prend : la première l'emporte sur un quart d'heure disputé.
-        usort($released, static fn (Recurrence $a, Recurrence $b): int => strcmp($a->id->toRfc4122(), $b->id->toRfc4122()));
+        usort($released, Recurrence::olderFirst(...));
 
         return $released;
     }
@@ -271,6 +277,6 @@ final class RecurrenceRepository extends ServiceEntityRepository
             }
         }
 
-        return $entityManager->getRepository(RecurrenceSkip::class)->findOneBy(['recurrence' => $recurrence, 'date' => $date]);
+        return $this->skips->findOneBy(['recurrence' => $recurrence, 'date' => $date]);
     }
 }

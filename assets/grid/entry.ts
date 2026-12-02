@@ -17,7 +17,7 @@ import type { RecurrenceRule, SeenRecurrence } from './recurrence';
 import { type Selection, selectionRuns } from './selection';
 
 /** Le contenu d'un quart d'heure travaillé : un ticket et son commentaire. */
-export type Work = Extract<SlotContent, { readonly kind: 'work' }>;
+type Work = Extract<SlotContent, { readonly kind: 'work' }>;
 
 /**
  * Ce qu'une fenêtre de ticket modifie : des quarts d'heure, qu'ouvre Nouveau ticket, un
@@ -122,7 +122,7 @@ export type ScopeQuestion = 'modify' | 'stop' | 'erase' | 'cut' | 'extend' | 'sh
 export type WriteAction = Extract<EntryAction, { readonly kind: 'write' }>;
 export type RecurrenceAction = Extract<EntryAction, { readonly kind: 'recurrence' }>;
 
-export type EntryGesture = 'delete' | 'clear' | 'cut' | 'paste' | 'replace' | 'modify' | 'pause';
+type EntryGesture = 'delete' | 'clear' | 'cut' | 'paste' | 'replace' | 'modify' | 'pause';
 
 /** Le double-clic : le bloc sous le pointeur, ou ce seul quart d'heure s'il est vide. */
 export function targetAt(grid: Grid, quarter: number): EntryTarget {
@@ -238,15 +238,7 @@ export function aimsAtEmptyRange(grid: Grid, target: EntryTarget): boolean {
     if (target.kind !== 'new') {
         return false;
     }
-    const first = target.quarters.at(0);
-    const last = target.quarters.at(-1);
-
-    return (
-        first !== undefined &&
-        last !== undefined &&
-        last - first === (target.quarters.length - 1) * Quarter.MINUTES &&
-        target.quarters.every((quarter) => grid.at(quarter) === null)
-    );
+    return Quarter.span(target.quarters) !== null && target.quarters.every((quarter) => grid.at(quarter) === null);
 }
 
 /** Ce que la fenêtre montre à l'ouverture. */

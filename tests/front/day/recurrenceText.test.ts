@@ -18,10 +18,6 @@ import {
     takenRefusal,
     timeLabel,
     timeTile,
-    untilRefusal,
-    weekdayLetter,
-    weekdayTitle,
-    weekdayWord,
     withdrawalNote,
 } from '../../../assets/day/recurrenceText';
 import type { DayState } from '../../../assets/grid/day';
@@ -43,24 +39,6 @@ function monthlyWeekday(weekday: number, monthWeek: number): Rhythm {
 function monthlyDate(monthDay: number): Rhythm {
     return { kind: 'monthly_date', weekdays: [], everyWeeks: 1, monthWeek: null, monthDay };
 }
-
-describe('les jours de la semaine', () => {
-    it('se disent en toutes lettres, en initiale sur leur bouton, et avec une majuscule pour le lecteur d’écran', () => {
-        expect([1, 2, 3, 4, 5, 6, 7].map(weekdayWord)).toEqual([
-            'lundi',
-            'mardi',
-            'mercredi',
-            'jeudi',
-            'vendredi',
-            'samedi',
-            'dimanche',
-        ]);
-        expect([1, 2, 3, 4, 5, 6, 7].map(weekdayLetter).join('')).toBe('LMMJVSD');
-        expect(weekdayTitle(3)).toBe('Mercredi');
-        expect(weekdayWord(0)).toBe('');
-        expect(weekdayWord(8)).toBe('');
-    });
-});
 
 describe('rhythmPhrase', () => {
     it.each([
@@ -244,11 +222,8 @@ describe('« Jusqu’au », tel que le champ date le donne', () => {
 });
 
 describe('les refus de la récurrence', () => {
-    it('disent le premier jour possible, comme le serveur, et son année quand ce n’est pas celle d’aujourd’hui', () => {
-        expect(untilRefusal('2026-10-06', '2026-10-06')).toBe('Choisissez un jour à partir du mardi 6 octobre.');
-        expect(untilRefusal('2026-10-01', '2026-10-06')).toBe('Choisissez un jour à partir du jeudi 1er octobre.');
-        // D'une autre année que celle d'aujourd'hui, avec la sienne, comme la phrase au-dessus.
-        expect(untilRefusal('2027-01-05', '2026-12-28')).toBe('Choisissez un jour à partir du mardi 5 janvier 2027.');
+    // Le premier jour possible se dit sur les cas partagés avec le serveur (recurrenceDraft.test.ts).
+    it('disent ce qui manque : un jour, une date complète', () => {
         expect(NO_DAY_REFUSAL).toBe('Choisissez au moins un jour.');
         expect(INCOMPLETE_DATE_REFUSAL).toBe('Complétez la date.');
     });

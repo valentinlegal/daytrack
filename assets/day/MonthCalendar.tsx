@@ -11,18 +11,11 @@ import {
     monthOf,
     monthTitle,
     monthWeeks,
+    WEEK,
+    weekdayLetter,
+    weekdayWord,
 } from './calendar';
 import type { DayMark } from './calendarApi';
-
-const WEEKDAYS = [
-    ['L', 'lundi'],
-    ['M', 'mardi'],
-    ['M', 'mercredi'],
-    ['J', 'jeudi'],
-    ['V', 'vendredi'],
-    ['S', 'samedi'],
-    ['D', 'dimanche'],
-] as const;
 
 const MARK_LABELS: Record<DayMark, string> = {
     incomplete: 'incomplet',
@@ -176,14 +169,14 @@ export function MonthCalendar({
                 onKeyDown={onKeyDown}
             >
                 <div role="row" className="contents">
-                    {WEEKDAYS.map(([letter, name]) => (
+                    {WEEK.map((weekday) => (
                         <span
-                            key={name}
+                            key={weekday}
                             role="columnheader"
-                            aria-label={name}
+                            aria-label={weekdayWord(weekday)}
                             className="flex h-5 items-center justify-center text-xs text-ink-3"
                         >
-                            {letter}
+                            {weekdayLetter(weekday)}
                         </span>
                     ))}
                 </div>

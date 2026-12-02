@@ -182,28 +182,6 @@ final class FakeJiraTest extends TestCase
         self::assertSame(['Issue does not exist or you do not have permission to see it.'], self::at($response->toArray(false), 'errorMessages'));
     }
 
-    public function testLaRechercheParIdentifiantNeRendQueLesTicketsQuiExistent(): void
-    {
-        $result = $this->get('/rest/api/3/search/jql?fields=summary,issuetype&jql='.rawurlencode('issueKey in (SHOP-482, SHOP-999, FERME-3)'))->toArray();
-
-        self::assertSame(['SHOP-482', 'FERME-3'], array_column(self::listAt($result, 'issues'), 'key'));
-        self::assertSame('Export CSV des commandes filtrées par période et par statut', self::at($result, 'issues', 0, 'fields', 'summary'));
-        self::assertArrayNotHasKey('status', self::arrayAt($result, 'issues', 0, 'fields'));
-    }
-
-    public function testSansChampsDemandesLaRechercheNeRendQueLesIdentifiantsNumeriques(): void
-    {
-        $result = $this->get('/rest/api/3/search/jql?jql='.rawurlencode('key = SHOP-482'))->toArray();
-
-        self::assertSame([['id' => Catalog::issueId('SHOP-482')]], self::listAt($result, 'issues'));
-    }
-
-    public function testUneRechercheSansAucunTicketExistantEstRefusee(): void
-    {
-        self::assertSame(400, $this->get('/rest/api/3/search/jql?jql='.rawurlencode('key = SHOP-999'))->getStatusCode());
-        self::assertSame(400, $this->get('/rest/api/3/search/jql?jql='.rawurlencode('issueKey in (SHOP-998, SHOP-999)'))->getStatusCode());
-    }
-
     public function testUneSaisieSAjouteSeRelitPuisSeSupprime(): void
     {
         $created = $this->addWorklog('SHOP-482', 5400);
@@ -358,12 +336,11 @@ final class FakeJiraTest extends TestCase
 
         self::assertCount(1, $this->myWorklogs($key), 'La relecture qui suit l\'écriture le trouve encore.');
 
-        // Puis le compte ne le voit plus : ni ses heures, ni lui, ni par la recherche, et
-        // aucune écriture ne passe. Jira répond comme pour un ticket supprimé.
+        // Puis le compte ne le voit plus : ni ses heures, ni lui, et aucune écriture ne
+        // passe. Jira répond comme pour un ticket supprimé.
         self::assertSame(404, $this->get('/rest/api/3/issue/'.$key.'/worklog')->getStatusCode());
         self::assertSame(404, $this->get('/rest/api/3/issue/'.$key)->getStatusCode());
         self::assertSame(404, $this->addWorklog($key, 900)->getStatusCode());
-        self::assertSame(400, $this->get('/rest/api/3/search/jql?jql=key%20%3D%20'.$key)->getStatusCode());
         self::assertSame(200, $this->get('/rest/api/3/issue/'.Catalog::VANISHING.'-2')->getStatusCode(), 'Les autres tickets du projet restent visibles.');
 
         $kept = array_filter(

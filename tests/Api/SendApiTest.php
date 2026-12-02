@@ -456,7 +456,7 @@ final class SendApiTest extends WebTestCase
         self::assertSame(422, $this->send('POST', '/api/days/'.self::DAY.'/send', ['version' => -1])[0]);
         self::assertSame(422, $this->send('POST', '/api/days/'.self::DAY.'/send', ['version' => 1, 'force' => true])[0]);
         self::assertSame(422, $this->send('POST', '/api/days/'.self::DAY.'/send', [])[0]);
-        self::assertSame(404, $this->send('POST', '/api/days/2026-11-06/send', ['version' => 0])[0], 'Au-delà des trente jours.');
+        self::assertSame(404, $this->send('POST', '/api/days/2026-12-01/send', ['version' => 0])[0], 'Au-delà du mois suivant.');
         self::assertSame(404, $this->send('POST', '/api/days/2026-02-30/send', ['version' => 0])[0]);
     }
 

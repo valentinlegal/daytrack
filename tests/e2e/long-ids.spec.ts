@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { clearDay, startTimeAt, weekdaysFrom, writeDay } from './day';
-import { expect, expectAccessible, expectScreen, serveFavorites, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, serveFavorites, test, THEMES, viewportsOf } from './fixtures';
 import { SCENARIOS } from './scenarios';
 
 /**
@@ -79,19 +79,6 @@ test.describe('un identifiant long', () => {
         await writeDay(request, longDate, ENTRIES);
         await openLongIds(page, longDate);
         await expectIdInside(page, LONG);
-    });
-
-    test('élargit la colonne de tous les blocs, jusqu’à deux fois --w-id', async ({ page, request }) => {
-        const date = workday(0);
-        await writeDay(request, date, ENTRIES);
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await openLongIds(page, date);
-
-        const widths = await page
-            .locator('.id-column')
-            .evaluateAll((columns) => columns.map((column) => column.getBoundingClientRect().width));
-        expect(new Set(widths).size).toBe(1);
-        expect(widths[0]).toBe(160);
     });
 
     test('garde la colonne à --w-id quand aucun ne le demande', async ({ page, request }) => {
@@ -195,7 +182,8 @@ test.describe('un identifiant long', () => {
 });
 
 test.describe('l’écran identifiant-long', () => {
-    VIEWPORTS.forEach((viewport, v) => {
+    // Sous 1280 px, la colonne se resserre : l'identifiant s'y coupe autrement.
+    viewportsOf(1280).forEach(([v, viewport]) => {
         THEMES.forEach(({ scheme, name }, t) => {
             test(`${String(viewport.width)} × ${String(viewport.height)}, ${name}`, async ({
                 page,

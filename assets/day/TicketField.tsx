@@ -5,11 +5,12 @@ import { typedTicket } from '../grid/entry';
 import { normalizeTicket } from '../grid/grid';
 import { lookupWarning } from '../jira/lookupMessages';
 import { type Lookup, NO_CHECK, type TicketCheck, useTicketLookup } from '../jira/useTicketLookup';
+import { isSaveShortcut } from '../useSaveShortcut';
 import { rewrite } from './rewrite';
 import { ticketError } from './ticketSave';
 
 /** Ce que Jira sait du ticket tapé dans un champ Ticket, et ce qu'en doit savoir l'enregistrement. */
-export interface TicketFieldState {
+interface TicketFieldState {
     readonly lookup: Lookup;
     readonly check: TicketCheck;
 }
@@ -45,11 +46,11 @@ export function useTicketField(typed: string, kept: string, checkRef: RefObject<
 
 /**
  * Entrée enregistre, une fois : une touche tenue ne renvoie pas l'enregistrement à chaque
- * répétition.
+ * répétition. Ctrl/⌘+S fait de même : c'est Entrée qu'il prend dans une fenêtre où l'on saisit.
  */
 export function saveOnEnter(save: () => void) {
     return (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' || isSaveShortcut(event.nativeEvent)) {
             event.preventDefault();
             if (!event.repeat) {
                 save();
@@ -69,7 +70,7 @@ export function ignoreHeldEnter(event: KeyboardEvent): void {
     }
 }
 
-export interface TicketFieldProps extends Omit<
+interface TicketFieldProps extends Omit<
     FieldProps,
     'value' | 'onChange' | 'onBlur' | 'onKeyDown' | 'error' | 'warning' | 'mono'
 > {

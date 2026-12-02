@@ -1,17 +1,17 @@
 import type { Page } from '@playwright/test';
 
 import { type Entry, startTimeAt, weekdaysFrom, writeDay } from './day';
-import { expect, expectAccessible, expectScreen, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, test, THEMES, viewportsOf } from './fixtures';
 import { SCENARIOS } from './scenarios';
 import { clearSentDay, holdSend, rewriteSend, sendButton, sendWindow } from './send';
 
 /**
  * Les écrans de l'envoi sur Jira : `envoi`, `envoi-cours`, `envoye`, `envoi-partiel`,
  * `envoi-en-partie`, `envoi-non-verifie`, `envoi-non-verifie-jeton`, `envoi-echec` et
- * `envoye-introuvable`,
- * sur les journées d'exemple. Chacun a sa capture de référence aux trois largeurs et
- * dans les deux thèmes, et son contrôle d'accessibilité. Les heures d'envoi sont des
- * heures d'exemple, servies à la page : aucun écran n'envoie rien. La gerbe de `fete` et
+ * `envoye-introuvable`, sur les journées d'exemple. Chacun a sa capture de référence à
+ * 1440 × 900, dans les deux thèmes — une fenêtre ne change pas avec la largeur —, et son
+ * contrôle d'accessibilité. Les heures d'envoi sont des heures d'exemple, servies à la page :
+ * aucun écran n'envoie rien. La gerbe de `fete` et
  * `fete-ferme`, tirée au hasard, n'a pas de capture : send.spec.ts vérifie qu'elle part,
  * et vers où.
  */
@@ -212,7 +212,7 @@ async function openAt(page: Page, date: string, now: string): Promise<void> {
 
 function capture(screens: readonly Screen[], offset: number): void {
     screens.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf().forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = workday(offset + s * 6 + v * 2 + t);
 

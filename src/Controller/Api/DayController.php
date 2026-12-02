@@ -2,36 +2,28 @@
 
 namespace App\Controller\Api;
 
-use App\Api\ApiError;
-use App\Api\FieldRefusal;
 use App\Api\Input\ObjectiveInput;
 use App\Api\Input\RecurrenceInput;
 use App\Api\Input\SendInput;
 use App\Api\Input\SlotsInput;
 use App\Api\JsonPayload;
+use App\Api\Refusal;
 use App\Day\DayReader;
 use App\Day\DayWriter;
-use App\Day\NonWorkingDay;
-use App\Day\StaleDay;
 use App\Day\UserCalendar;
-use App\Recurrence\RecurrenceRefused;
 use App\Recurrence\UntilChange;
-use App\Sending\AlreadySending;
 use App\Sending\DaySender;
-use App\Sending\NothingToSend;
-use App\Sending\NotLinked;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
-use Symfony\Component\Validator\Constraints\IsTrue;
 
 /**
  * Une journée : la lire, y poser un geste, changer son objectif, l'envoyer sur Jira.
  *
  * Une écriture porte la version de la journée qu'elle a vue. Si la journée a changé
  * depuis, dans un autre onglet, rien n'est écrit : la réponse 409 rend la journée à
- * jour, pour que l'écran se remette dessus.
+ * jour, pour que l'écran se remette dessus. Tout refus qui ne tient à aucun champ la
+ * rend de même.
  */
 #[Route('/api/days/{date}', requirements: ['date' => '\d{4}-\d{2}-\d{2}'], format: 'json')]
 final class DayController extends AbstractController
@@ -57,10 +49,8 @@ final class DayController extends AbstractController
 
         try {
             $written = $this->writer->changeSlots($day, $input->version, $input->quarters(), $input->links(), $input->rewinds(), $input->restores, $input->detached());
-        } catch (StaleDay) {
-            return $this->stale($day);
-        } catch (RecurrenceRefused $refused) {
-            throw FieldRefusal::under($input, $refused->field, new IsTrue(message: $refused->getMessage()), $refused->getMessage());
+        } catch (Refusal $refusal) {
+            return $this->refused($refusal, $day);
         }
 
         return $this->json((null === $written ? $this->reader->view($day) : $this->reader->viewOf($written))->toArray());
@@ -78,12 +68,8 @@ final class DayController extends AbstractController
 
         try {
             $saved = $this->writer->saveRecurrence($day, $input->version, $input->quarters(), $input->spec(), $input->replaced(), $input->followed());
-        } catch (StaleDay) {
-            return $this->stale($day);
-        } catch (RecurrenceRefused $refused) {
-            $constraint = new IsTrue(message: $refused->getMessage());
-
-            throw FieldRefusal::under($input, $refused->field, $constraint, $refused->getMessage());
+        } catch (Refusal $refusal) {
+            return $this->refused($refusal, $day);
         }
 
         $view = null === $saved->day ? $this->reader->view($day) : $this->reader->viewOf($saved->day);
@@ -100,13 +86,8 @@ final class DayController extends AbstractController
 
         try {
             $written = $this->writer->setObjective($day, $input->version, $input->objective);
-        } catch (StaleDay) {
-            return $this->stale($day);
-        } catch (NonWorkingDay) {
-            // Sous le champ, comme les autres refus de l'objectif.
-            $constraint = new IsTrue(message: 'Ce jour n\'est pas travaillé : il n\'a pas d\'objectif.');
-
-            throw FieldRefusal::under($input, 'objective', $constraint, $constraint->message, invalidValue: $input->objective);
+        } catch (Refusal $refusal) {
+            return $this->refused($refusal, $day);
         }
 
         return $this->json($this->reader->viewOf($written)->toArray());
@@ -114,8 +95,8 @@ final class DayController extends AbstractController
 
     /**
      * Envoie la journée sur Jira, telle que la confirmation l'a montrée, et la rend avec
-     * ce que l'envoi a donné. Un envoi déjà en cours, ou une journée qui n'a rien à
-     * envoyer, la rendent telle qu'elle est, sans rien écrire.
+     * ce que l'envoi a donné. Un envoi déjà en cours, une journée qui n'a rien à envoyer
+     * ou un DayTrack relié à aucun Jira la rendent telle qu'elle est, sans rien écrire.
      */
     #[Route('/send', name: 'api_day_send', methods: ['POST'])]
     public function send(string $date, #[JsonPayload] SendInput $input): JsonResponse
@@ -132,14 +113,8 @@ final class DayController extends AbstractController
 
         try {
             $this->sender->send($day, $input->version);
-        } catch (StaleDay) {
-            return $this->stale($day);
-        } catch (AlreadySending) {
-            return $this->json(ApiError::Sending->body() + ['day' => $this->reader->view($day)->toArray()], Response::HTTP_CONFLICT);
-        } catch (NothingToSend) {
-            return $this->json(ApiError::Nothing->body() + ['day' => $this->reader->view($day)->toArray()], Response::HTTP_CONFLICT);
-        } catch (NotLinked) {
-            return $this->json(ApiError::Unlinked->body(), Response::HTTP_CONFLICT);
+        } catch (Refusal $refusal) {
+            return $this->refused($refusal, $day);
         } finally {
             ignore_user_abort((bool) $ignoredAbort);
             set_time_limit($timeLimit);
@@ -154,8 +129,11 @@ final class DayController extends AbstractController
         return $this->calendar->open($date) ?? throw $this->createNotFoundException();
     }
 
-    private function stale(\DateTimeImmutable $date): JsonResponse
+    /** Un refus sous un champ se dit seul ; tout autre rend aussi la journée à jour. */
+    private function refused(Refusal $refusal, \DateTimeImmutable $date): JsonResponse
     {
-        return $this->json(ApiError::Stale->body() + ['day' => $this->reader->view($date)->toArray()], Response::HTTP_CONFLICT);
+        $day = null === $refusal->field ? ['day' => $this->reader->view($date)->toArray()] : [];
+
+        return $this->json($refusal->body() + $day, $refusal->getStatusCode());
     }
 }

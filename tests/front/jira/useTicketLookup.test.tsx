@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JiraApi, LookupResult } from '../../../assets/jira/jiraApi';
 import { type JiraState, JiraStatus } from '../../../assets/jira/jiraStatus';
+import { lookupWarning } from '../../../assets/jira/lookupMessages';
 import { TicketBook } from '../../../assets/jira/ticketBook';
 import { TicketsProvider } from '../../../assets/jira/TicketsContext';
 import { LOOKUP_DELAY, type Lookup, type TicketCheck, useTicketLookup } from '../../../assets/jira/useTicketLookup';
@@ -176,6 +177,39 @@ describe('la recherche du ticket tapé', () => {
         expect(seen.current?.check.known()).toBeUndefined();
         expect(lookup).toHaveBeenCalledTimes(1);
     });
+
+    for (const { state, answer, warning } of [
+        {
+            state: 'connected',
+            answer: { status: 'unreachable' },
+            warning: "Jira ne répond pas. Le ticket sera vérifié à l'envoi.",
+        },
+        {
+            state: 'refused',
+            answer: { status: 'refused', refusal: 'refused' },
+            warning: 'Impossible de vérifier ce ticket, Jira refuse le jeton enregistré.',
+        },
+    ] as const) {
+        it(`laisse enregistrer un ticket que Jira ne peut pas vérifier, et le dit : ${answer.status}`, async () => {
+            // Given
+            lookup.mockResolvedValue(answer);
+            type('PROJ-7', state);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(LOOKUP_DELAY);
+            });
+
+            // When : on enregistre, et Jira ne peut toujours pas le vérifier.
+            let known: boolean | undefined;
+            await act(async () => {
+                known = await seen.current?.check.known();
+            });
+
+            // Then
+            expect(lookupWarning(current())).toBe(warning);
+            expect(seen.current?.check.refused).toBe(false);
+            expect(known).toBe(true);
+        });
+    }
 
     it('ne montre rien d’un ticket, même connu, quand Jira refuse le jeton : il le dit', async () => {
         book.learn({ 'SHOP-482': EXPORT });

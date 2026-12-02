@@ -5,7 +5,7 @@ export interface Span {
 }
 
 /** Une étendue horizontale de l'écran, en pixels depuis son bord gauche. */
-export interface Stretch {
+interface Stretch {
     readonly left: number;
     readonly right: number;
 }
@@ -44,7 +44,7 @@ export interface Anchor {
 }
 
 /** Où la fenêtre se pose en largeur : son bord gauche, et l'horizontale que désigne sa flèche. */
-export interface Across {
+interface Across {
     readonly left: number;
     readonly arrow: number;
 }
@@ -100,7 +100,7 @@ export function attachWindow(
 }
 
 /** Ce qui a changé depuis la dernière mesure : sa hauteur seule, en plus ou en moins, ou la partie visible de la grille. */
-export type Change = 'grown' | 'shrunk' | 'view';
+type Change = 'grown' | 'shrunk' | 'view';
 
 /**
  * Comment la fenêtre reste accrochée quand sa hauteur, ou la partie visible de la grille,
@@ -251,6 +251,29 @@ export function across(
  */
 export function aimedQuarter(quarters: readonly number[], aimed: number | null): number | undefined {
     return aimed !== null && quarters.includes(aimed) ? aimed : quarters[0];
+}
+
+/** Comment la fenêtre s'est accrochée, sur sa hauteur et la partie visible de la grille d'alors. */
+export interface Measured {
+    readonly attachment: Attachment;
+    readonly height: number;
+    readonly view: Span;
+    /** Sa plus petite hauteur depuis qu'elle s'est accrochée. */
+    readonly opened: number;
+}
+
+/**
+ * Sa hauteur ou la partie visible de la grille ont changé depuis la dernière mesure — au
+ * pixel près : une mesure fractionnaire ne la fait pas bouger. Défiler ne change ni l'une ni
+ * l'autre.
+ */
+export function remeasured(kept: Measured, height: number, view: Span): boolean {
+    return Math.abs(kept.height - height) >= 1 || !sameView(kept.view, view);
+}
+
+/** La même partie visible de la grille : seule la fenêtre a changé de hauteur. */
+export function sameView(before: Span, now: Span): boolean {
+    return Math.abs(before.top - now.top) < 1 && Math.abs(before.bottom - now.bottom) < 1;
 }
 
 function needOf({ height, gap, margin }: Room): number {

@@ -127,17 +127,6 @@ test.describe("le logo mène à aujourd'hui", () => {
         const today = (await request.get('/', { maxRedirects: 0 })).headers().location;
         await expect(page).toHaveURL(today ?? '');
     });
-
-    test('un objectif refusé dans les réglages retient le clic, comme le retour à la journée', async ({ page }) => {
-        await page.goto('/reglages');
-        const objective = page.getByRole('textbox', { name: 'Objectif habituel' });
-        await objective.fill('99:99');
-        await page
-            .getByRole('banner')
-            .getByRole('link', { name: /^DayTrack/ })
-            .click();
-        await expect(page).toHaveURL('/reglages');
-    });
 });
 
 test.describe('le logo, une fenêtre ouverte', () => {

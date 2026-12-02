@@ -56,16 +56,20 @@ describe('l’objectif tapé', () => {
     });
 
     it('avance d’un quart d’heure à − et +, sans passer sous 0h00 ni au-delà de 13h00', () => {
-        expect(stepObjective(450, 1)).toBe(465);
-        expect(stepObjective(450, -1)).toBe(435);
-        expect(stepObjective(0, -1)).toBe(0);
-        expect(stepObjective(MAX_OBJECTIVE, 1)).toBe(MAX_OBJECTIVE);
+        expect(stepObjective('7h30', 0, 1)).toBe(465);
+        expect(stepObjective('7h30', 0, -1)).toBe(435);
+        expect(stepObjective('0h00', 450, -1)).toBe(0);
+        expect(stepObjective('13h00', 0, 1)).toBe(MAX_OBJECTIVE);
     });
 
     it('part d’une durée refusée vers le quart d’heure le plus proche dans le sens demandé', () => {
-        expect(stepObjective(490, 1), '8h10 et +').toBe(495);
-        expect(stepObjective(490, -1), '8h10 et −').toBe(480);
-        expect(stepObjective(795, 1), '13h15 et +').toBe(MAX_OBJECTIVE);
-        expect(stepObjective(795, -1), '13h15 et −').toBe(MAX_OBJECTIVE);
+        expect(stepObjective('8h10', 0, 1), '8h10 et +').toBe(495);
+        expect(stepObjective('8h10', 0, -1), '8h10 et −').toBe(480);
+        expect(stepObjective('13h15', 0, 1), '13h15 et +').toBe(MAX_OBJECTIVE);
+        expect(stepObjective('13h15', 0, -1), '13h15 et −').toBe(MAX_OBJECTIVE);
+    });
+
+    it('part de l’objectif enregistré quand ce qui est tapé n’est pas une durée', () => {
+        expect(stepObjective('huit heures', 450, 1)).toBe(465);
     });
 });

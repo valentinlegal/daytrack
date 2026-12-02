@@ -1,0 +1,15 @@
+/*
+ * L'entrée « error » (webpack.config.js) : la feuille de la page d'erreur du serveur, seule.
+ * Ni Tailwind ni le reste de l'application : rien qu'une panne puisse emporter.
+ */
+
+@import './tokens.css';
+@import './error.css';
+
+html {
+    background: var(--bg);
+}
+
+body {
+    margin: 0;
+}

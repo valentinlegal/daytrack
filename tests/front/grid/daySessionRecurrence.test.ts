@@ -146,9 +146,7 @@ describe('DaySession, un geste sur un bloc qui revient', () => {
 
         if (gesture === 'paste') {
             await session.copyContent(work('OPS-12', 'Point'));
-            await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({
-                outcome: { kind: 'saved' },
-            });
+            await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({ kind: 'saved' });
         } else {
             const content = gesture === 'pause' ? PAUSE : work('SHOP-482');
             await expect(session.apply(fill([nine], content))).resolves.toMatchObject({ kind: 'saved' });
@@ -175,9 +173,7 @@ describe('DaySession, un geste sur un bloc qui revient', () => {
         const version = server.read(TODAY).version;
 
         await session.copy(selectQuarters([nine]));
-        await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({
-            outcome: { kind: 'unchanged' },
-        });
+        await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({ kind: 'unchanged' });
         await expect(session.drop(fill([nine], work('OPS-12', 'Daily')))).resolves.toMatchObject({
             kind: 'unchanged',
         });
@@ -333,9 +329,7 @@ describe('DaySession, un jour à venir et ses fois prévues', () => {
         const before = session.current().day.grid;
 
         await session.copyContent(work('OPS-7'));
-        await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({
-            outcome: { kind: 'saved' },
-        });
+        await expect(session.paste(selectQuarters([quarterPast]))).resolves.toMatchObject({ kind: 'saved' });
         const detached = [
             ['09:00', '09:15', 'work', 'OPS-12', 'Daily'],
             ['09:15', '09:30', 'work', 'OPS-7', null],

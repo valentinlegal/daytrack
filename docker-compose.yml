@@ -1,4 +1,4 @@
-# Installer DayTrack : ce fichier, puis « docker compose up -d », puis
+# Installer DayTrack : ce fichier, puis « docker compose up -d --wait », puis
 # https://localhost dans le navigateur.
 #
 # DayTrack n'a pas de compte : quiconque l'atteint agit en votre nom, jusque dans Jira.

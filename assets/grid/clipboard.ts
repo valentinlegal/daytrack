@@ -35,12 +35,12 @@ export interface CutSource {
     readonly date: string;
 }
 
-export interface ClipboardCell {
+interface ClipboardCell {
     readonly offset: number;
     readonly content: Cell;
 }
 
-export type Paste =
+type Paste =
     /** Ce que le collage change, et les quarts d'heure collés, que la sélection devient. */
     | { readonly kind: 'paste'; readonly changes: QuarterChanges; readonly quarters: readonly number[] }
     /** Le groupe déborde après 20:00 : rien n'est collé. */

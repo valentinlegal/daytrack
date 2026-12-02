@@ -6,7 +6,11 @@
  * qui rend le jour de l'heure universelle, pas celui de l'utilisateur.
  */
 
-const WEEKDAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+/** Les jours de la semaine ISO, du lundi (1) au dimanche (7), comme les réglages. */
+export const WEEK = [1, 2, 3, 4, 5, 6, 7] as const;
+
+const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+const LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
 const MONTHS = [
     'janvier',
@@ -51,9 +55,12 @@ export function tenseOf(date: string, today: string): Tense {
     return date < today ? 'past' : 'future';
 }
 
-/** Le dernier jour qui s'ouvre : au-delà, le serveur ramène à aujourd'hui (src/Day/UserCalendar.php). */
-export function lastOpenDay(today: string, futureDays: number): string {
-    return addDays(today, futureDays);
+/**
+ * Le dernier jour qui s'ouvre, le dernier du mois suivant : le calendrier montre ainsi ce mois
+ * en entier. Au-delà, le serveur ramène à aujourd'hui (src/Day/UserCalendar.php, la même règle).
+ */
+export function lastOpenDay(today: string): string {
+    return lastDayOf(addMonths(monthOf(today), 1));
 }
 
 /** « Mardi 6 octobre 2026 », « Jeudi 1er octobre 2026 ». */
@@ -65,7 +72,7 @@ export function dayTitle(date: string): string {
 export function dayLabel(date: string): string {
     const day = new Date(midnight(date));
 
-    return `${WEEKDAYS[day.getUTCDay()] ?? ''} ${dayNumber(day)} ${MONTHS[day.getUTCMonth()] ?? ''}`;
+    return `${weekdayName(date)} ${dayNumber(day)} ${MONTHS[day.getUTCMonth()] ?? ''}`;
 }
 
 /** « 6 octobre », « 1er octobre » : un jour dans une phrase, sans son nom ni son année. */
@@ -87,7 +94,24 @@ function dayNumber(day: Date): string {
 
 /** « Samedi ». */
 export function weekdayName(date: string): string {
-    return WEEKDAYS[new Date(midnight(date)).getUTCDay()] ?? '';
+    return weekdayTitle(isoWeekday(date));
+}
+
+/** « lundi », d'un jour ISO. */
+export function weekdayWord(weekday: number): string {
+    return WEEKDAYS[weekday - 1] ?? '';
+}
+
+/** La lettre d'un jour sur son bouton, « L ». */
+export function weekdayLetter(weekday: number): string {
+    return LETTERS[weekday - 1] ?? '';
+}
+
+/** « Lundi », le nom d'un bouton de jour pour le lecteur d'écran. */
+export function weekdayTitle(weekday: number): string {
+    const word = weekdayWord(weekday);
+
+    return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /** Le jour de la semaine ISO : 1 pour lundi, 7 pour dimanche, comme les réglages. */
@@ -131,6 +155,11 @@ export function addMonths(month: string, months: number): string {
     return iso(first).slice(0, 7);
 }
 
+/** Le dernier jour d'un mois « AAAA-MM ». */
+export function lastDayOf(month: string): string {
+    return addDays(`${addMonths(month, 1)}-01`, -1);
+}
+
 /** « Octobre 2026 ». */
 export function monthTitle(month: string): string {
     const first = new Date(midnight(`${month}-01`));
@@ -158,7 +187,7 @@ export function dayOfMonthLabel(date: string): string {
  */
 export function monthWeeks(month: string): string[][] {
     const first = `${month}-01`;
-    const last = addDays(`${addMonths(month, 1)}-01`, -1);
+    const last = lastDayOf(month);
     const weeks: string[][] = [];
     // Des dates « AAAA-MM-JJ » se comparent dans l'ordre du calendrier.
     for (let monday = addDays(first, 1 - isoWeekday(first)); monday <= last; monday = addDays(monday, 7)) {
@@ -198,7 +227,7 @@ export function calendarKeyTarget(from: string, key: string): string | null {
 /** Le même quantième, un mois plus tôt ou plus tard, ramené au dernier jour d'un mois plus court. */
 function sameDayIn(from: string, months: number): string {
     const month = addMonths(monthOf(from), months);
-    const lastDay = addDays(`${addMonths(month, 1)}-01`, -1);
+    const lastDay = lastDayOf(month);
     const wanted = `${month}-${from.slice(8)}`;
 
     return wanted > lastDay ? lastDay : wanted;

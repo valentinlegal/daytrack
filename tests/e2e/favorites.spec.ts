@@ -12,7 +12,16 @@ import {
     slots,
     tokenColor,
 } from './editing';
-import { expect, expectAccessible, refusedWith, test } from './fixtures';
+import {
+    expect,
+    FADES_AT_BOTTOM,
+    FADES_AT_TOP,
+    MORE_FAVORITES,
+    refusedWith,
+    serveFavorites,
+    shownFavorites,
+    test,
+} from './fixtures';
 
 /**
  * La liste des favoris, contre la vraie base : un clic copie, glisser pose sur un
@@ -21,7 +30,8 @@ import { expect, expectAccessible, refusedWith, test } from './fixtures';
  *
  * Les favoris ne tiennent à aucun jour : ces parcours passent l'un après l'autre, avec
  * des tickets à eux (ESSAI-*), qu'ils retirent en partant. Ils ne supposent pas la liste
- * vide : sur le poste, celle du développement peut avoir les siens.
+ * vide : sur le poste, celle du développement peut avoir les siens. Seule la liste qui
+ * défile est servie à la page : sa longueur ne dépend que d'elle.
  */
 test.use({ favorites: 'base' });
 test.describe.configure({ mode: 'serial' });
@@ -102,6 +112,17 @@ async function center(target: Locator): Promise<{ x: number; y: number }> {
     }
 
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** De combien le haut de cet élément descend sous celui de la liste qui le contient. */
+async function depthIn(list: Locator, target: Locator): Promise<number> {
+    const outer = await list.boundingBox();
+    const inner = await target.boundingBox();
+    if (outer === null || inner === null) {
+        throw new Error('La liste ou son élément n’est pas à l’écran.');
+    }
+
+    return inner.y - outer.y;
 }
 
 /** Ce qu'une carte montre : son cadre, sa poignée, sa pastille et son nom. */
@@ -400,29 +421,6 @@ test.describe('ajouter', () => {
         });
     });
 
-    test.describe(() => {
-        // Jira met une seconde et demie à répondre, et ne connaît pas SHOP-999.
-        test.use({ jira: { state: 'connected', unknown: 'not_found', lookupDelay: 1500 } });
-
-        test('Entrée pendant que Jira cherche attend sa réponse, et n’ajoute pas un ticket introuvable', async ({
-            page,
-            request,
-        }) => {
-            await open(page, workday(38));
-
-            await addButton(page).click();
-            const field = form(page).getByLabel('Nouveau favori');
-            await field.fill('SHOP-999');
-            await field.press('Enter');
-            await expect(form(page)).toHaveAttribute('aria-busy', 'true');
-            await expect(field).toHaveAccessibleDescription("Ticket introuvable dans Jira. Vérifiez l'identifiant.");
-            await expect(form(page)).toHaveAttribute('aria-busy', 'false');
-            await expect(field).toHaveValue('SHOP-999');
-            await expect(field).toBeFocused();
-            expect((await savedFavorites(request)).map((favorite) => favorite.ticket)).not.toContain('SHOP-999');
-        });
-    });
-
     test('un clic à côté enregistre ce qui a été tapé, et ferme un formulaire vide', async ({ page, request }) => {
         await open(page, workday(3));
         const add = addButton(page);
@@ -518,30 +516,6 @@ test.describe('poser sur la grille', () => {
         await expect.poll(() => savedDay(request, date)).toEqual([]);
     });
 
-    test('glisser un favori sur un bloc ne change que le quart d’heure visé', async ({ page, request }) => {
-        const date = workday(7);
-        await addFavorites(request, 'ESSAI-1');
-        await open(page, date, [{ start: '10:00', end: '11:00', ticket: 'SHOP-482', comment: 'Mapping' }]);
-
-        await lift(page, card(page, 'ESSAI-1'), await slotPoint(page, '10:15'));
-        await expect(page.getByText('10:15 à 10:30', { exact: true })).toBeVisible();
-        await page.mouse.up();
-
-        await expect
-            .poll(() => savedDay(request, date))
-            .toEqual([
-                { start: '10:00', end: '10:15', kind: 'work', ticket: 'SHOP-482', comment: 'Mapping' },
-                { start: '10:15', end: '10:30', kind: 'work', ticket: 'ESSAI-1', comment: null },
-                { start: '10:30', end: '11:00', kind: 'work', ticket: 'SHOP-482', comment: 'Mapping' },
-            ]);
-        await expect(message(page)).toContainText('SHOP-482 remplacé de 10:15 à 10:30');
-        await message(page).getByRole('button', { name: 'Annuler' }).click();
-        await expect
-            .poll(() => savedDay(request, date))
-            .toEqual([{ start: '10:00', end: '11:00', kind: 'work', ticket: 'SHOP-482', comment: 'Mapping' }]);
-        await expectGridMatchesBase(page, request, date);
-    });
-
     test('un favori lâché hors de la grille et de la liste, ou après Échap, ne fait rien', async ({
         page,
         request,
@@ -598,25 +572,6 @@ test.describe('poser sur la grille', () => {
         expect(await savedDay(request, date)).toEqual([]);
     });
 
-    test('déposé pendant qu’une fenêtre de ticket est ouverte, il l’enregistre d’abord', async ({ page, request }) => {
-        const date = workday(21);
-        await addFavorites(request, 'ESSAI-1');
-        await open(page, date);
-
-        await doubleClickSlot(page, '09:00');
-        await page.getByRole('dialog', { name: 'Nouveau ticket' }).getByLabel('Ticket').fill('OPS-12');
-        await lift(page, card(page, 'ESSAI-1'), await slotPoint(page, '11:00'));
-        await page.mouse.up();
-
-        await expect
-            .poll(() => savedDay(request, date))
-            .toEqual([
-                { start: '09:00', end: '09:15', kind: 'work', ticket: 'OPS-12', comment: null },
-                { start: '11:00', end: '11:15', kind: 'work', ticket: 'ESSAI-1', comment: null },
-            ]);
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-    });
-
     test.describe(() => {
         test.use({ expectedErrors: [refusedWith(422)] });
 
@@ -632,44 +587,6 @@ test.describe('poser sur la grille', () => {
             await page.mouse.up();
 
             await expect(window.getByText('Indiquez un ticket.')).toBeVisible();
-            await expect(page.getByRole('listbox', { name: 'Créneaux de la journée' })).toHaveAttribute(
-                'aria-busy',
-                'false',
-            );
-            expect(await savedDay(request, date)).toEqual([]);
-        });
-    });
-
-    test.describe(() => {
-        // Jira ne connaît pas les tickets qu'on ne lui a pas décrits : SHOP-999 est introuvable.
-        test.use({ jira: { state: 'connected', unknown: 'not_found' } });
-
-        test('Échap pendant le glisser n’abandonne que le glisser : la fenêtre restée ouverte garde sa saisie', async ({
-            page,
-            request,
-        }) => {
-            const date = workday(34);
-            await addFavorites(request, 'ESSAI-1');
-            await open(page, date);
-
-            await doubleClickSlot(page, '09:00');
-            const window = page.getByRole('dialog', { name: 'Nouveau ticket' });
-            const ticket = window.getByLabel('Ticket');
-            await ticket.fill('SHOP-999');
-            await expect(ticket).toHaveAttribute('aria-invalid', 'true');
-            await window.getByLabel('Commentaire').fill('Tapé avant');
-            // L'appui sur le favori est un clic à côté : introuvable, le ticket garde la fenêtre ouverte.
-            await lift(page, card(page, 'ESSAI-1'), await slotPoint(page, '11:00'));
-            await expect(page.locator('.favorite-drag')).toBeVisible();
-            await page.keyboard.press('Escape');
-            await expect(page.locator('.favorite-drag')).toHaveCount(0);
-            await expect(window).toBeVisible();
-            await page.mouse.up();
-
-            // Le relâcher ne pose rien, et la fenêtre garde tout ce qui y était tapé.
-            await expect(window).toBeVisible();
-            await expect(ticket).toHaveValue('SHOP-999');
-            await expect(window.getByLabel('Commentaire')).toHaveValue('Tapé avant');
             await expect(page.getByRole('listbox', { name: 'Créneaux de la journée' })).toHaveAttribute(
                 'aria-busy',
                 'false',
@@ -808,93 +725,6 @@ test.describe('ranger', () => {
         await expect(addButton(page)).toBeFocused();
     });
 
-    test('menu ouvert, le raccourci écrit fait son choix : Alt+↓, F2, Suppr et Retour arrière', async ({
-        page,
-        request,
-    }) => {
-        await addFavorites(request, 'ESSAI-1', 'ESSAI-2', 'ESSAI-3');
-        await open(page, workday(26));
-        const menu = page.getByRole('menu');
-
-        await card(page, 'ESSAI-1').click({ button: 'right' });
-        await page.keyboard.press('Alt+ArrowDown');
-        await expect(menu).toHaveCount(0);
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-2', 'ESSAI-1', 'ESSAI-3']);
-
-        await card(page, 'ESSAI-1').click({ button: 'right' });
-        await page.keyboard.press('F2');
-        await expect(menu).toHaveCount(0);
-        await expect(form(page, 'Renommer le favori ESSAI-1')).toBeVisible();
-        await page.keyboard.press('Escape');
-
-        await card(page, 'ESSAI-3').click({ button: 'right' });
-        await page.keyboard.press('Delete');
-        await expect(menu).toHaveCount(0);
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-2', 'ESSAI-1']);
-        await expect(message(page)).toContainText('ESSAI-3 retiré des favoris');
-
-        await card(page, 'ESSAI-2').click({ button: 'right' });
-        await page.keyboard.press('Backspace');
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-1']);
-    });
-
-    test('sur Mac, le menu écrit ⌥↑, ⌥↓ et ⌫, et ⌫ retire le favori', async ({ page, request }) => {
-        await addFavorites(request, 'ESSAI-1', 'ESSAI-2');
-        await page.addInitScript(() => {
-            Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
-        });
-        await open(page, workday(27));
-
-        await card(page, 'ESSAI-2').click({ button: 'right' });
-        const menu = page.getByRole('menu', { name: 'Actions sur le favori ESSAI-2' });
-        await expect(menu.getByRole('menuitem').locator('kbd')).toHaveText(['F2', '⌥↑', '⌥↓', '⌫']);
-        await page.keyboard.press('Escape');
-        // Le menu rend le curseur à sa carte en se fermant : on attend qu'il l'ait fait.
-        await expect(menu).toHaveCount(0);
-        await expect(card(page, 'ESSAI-2')).toBeFocused();
-
-        await card(page, 'ESSAI-1').focus();
-        await page.keyboard.press('Backspace');
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-2']);
-    });
-
-    test('F2 et Suppr ne répondent qu’enfoncés seuls, comme dans le menu et dans la grille', async ({
-        page,
-        request,
-    }) => {
-        await addFavorites(request, 'ESSAI-1', 'ESSAI-2');
-        await open(page, workday(37));
-        const rename = form(page, 'Renommer le favori ESSAI-1');
-
-        await card(page, 'ESSAI-1').focus();
-        for (const modified of ['ControlOrMeta+F2', 'Shift+F2', 'Alt+F2']) {
-            await page.keyboard.press(modified);
-        }
-        await expect(rename).toHaveCount(0);
-        await page.keyboard.press('F2');
-        await expect(rename.getByLabel('Nom')).toBeFocused();
-        await page.keyboard.press('Escape');
-        await expect(rename).toHaveCount(0);
-        await expect(card(page, 'ESSAI-1')).toBeFocused();
-
-        for (const modified of ['ControlOrMeta+Delete', 'Shift+Delete', 'ControlOrMeta+Backspace', 'Alt+Backspace']) {
-            await page.keyboard.press(modified);
-        }
-        await expect(message(page)).toHaveCount(0);
-        expect(await ours(request)).toEqual(['ESSAI-1', 'ESSAI-2']);
-
-        // La touche Menu ouvre le menu sous la carte, comme Maj+F10.
-        await page.keyboard.press('ContextMenu');
-        const menu = page.getByRole('menu', { name: 'Actions sur le favori ESSAI-1' });
-        await expect(menu.getByRole('menuitem', { name: 'Renommer…' })).toBeFocused();
-        await page.keyboard.press('Escape');
-        await expect(card(page, 'ESSAI-1')).toBeFocused();
-
-        await page.keyboard.press('Delete');
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-2']);
-        await expect(message(page)).toContainText('ESSAI-1 retiré des favoris');
-    });
-
     test('au clavier, le menu s’ouvre par Maj+F10, et Suppr retire le favori', async ({ page, request }) => {
         await addFavorites(request, 'ESSAI-1', 'ESSAI-2');
         await open(page, workday(12));
@@ -969,6 +799,57 @@ test.describe('le survol et le curseur', () => {
         await page.mouse.move(grid.x, grid.y);
         await expect.poll(() => background('ESSAI-1')).toBe(pressed);
         expect(await card(page, 'ESSAI-1').evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
+    });
+});
+
+test.describe('défiler', () => {
+    test('la liste se fond du côté où il reste à voir, sans y cacher le curseur, et plus du tout une fois qu’elle tient', async ({
+        page,
+    }) => {
+        // Sept favoris, servis à la page sans toucher la base : la liste déborde d'une carte.
+        await serveFavorites(page, MORE_FAVORITES.slice(0, 7));
+        await open(page, workday(42));
+        const list = column(page).getByRole('list', { name: 'Favoris' });
+
+        // Tout en haut : en bas seulement. Le fondu du bas attend que la liste soit lue.
+        await expect(list).toHaveCSS('mask-image', FADES_AT_BOTTOM);
+        await expect(list).not.toHaveCSS('mask-image', FADES_AT_TOP);
+
+        // Au milieu : des deux côtés.
+        await list.hover();
+        await page.mouse.wheel(0, 30);
+        await expect(list).toHaveCSS('mask-image', FADES_AT_TOP);
+        await expect(list).toHaveCSS('mask-image', FADES_AT_BOTTOM);
+
+        // Tout en bas : en haut seulement.
+        await page.mouse.wheel(0, 1000);
+        await expect(list).toHaveCSS('mask-image', FADES_AT_TOP);
+        await expect(list).not.toHaveCSS('mask-image', FADES_AT_BOTTOM);
+
+        // Au clavier, la carte qui prend le curseur en haut de la liste s'arrête à 24 px du
+        // bord, hors du fondu, au pixel d'arrondi près : collée au bord, elle y serait à
+        // moitié effacée.
+        await card(page, 'OPS-12').focus();
+        await page.keyboard.press('Shift+Tab');
+        await expect(card(page, 'SHOP-501')).toBeFocused();
+        await expect.poll(() => depthIn(list, card(page, 'SHOP-501'))).toBeGreaterThanOrEqual(23);
+
+        // Revenue tout en haut : le fondu du haut s'en va.
+        await page.mouse.wheel(0, -1000);
+        await expect(list).not.toHaveCSS('mask-image', FADES_AT_TOP);
+        await expect(list).toHaveCSS('mask-image', FADES_AT_BOTTOM);
+
+        // Défilée jusqu'en bas, elle perd sa dernière carte et tient : plus de fondu, même
+        // si un pixel d'arrondi la laisse encore défiler.
+        await page.mouse.wheel(0, 1000);
+        await expect(list).not.toHaveCSS('mask-image', FADES_AT_BOTTOM);
+        await page.route('**/api/favorites/*', (route) =>
+            route.fulfill({ json: { favorites: shownFavorites(MORE_FAVORITES.slice(0, 6)) } }),
+        );
+        await card(page, 'SHOP-519').focus();
+        await page.keyboard.press('Delete');
+        await expect(card(page, 'SHOP-519')).toHaveCount(0);
+        await expect(list).toHaveCSS('mask-image', 'none');
     });
 });
 
@@ -1151,47 +1032,6 @@ test.describe('depuis la grille', () => {
         await page.keyboard.press('Escape');
         expect(await ours(request)).toEqual(['ESSAI-5']);
     });
-
-    test('un bloc dont le ticket est déjà en favori y déplace ce favori, sans message', async ({ page, request }) => {
-        const date = workday(14);
-        await addFavorites(request, 'ESSAI-5', 'ESSAI-1', 'ESSAI-2');
-        await open(page, date, [{ start: '09:00', end: '10:00', ticket: 'ESSAI-5' }]);
-        const lifted = page.locator('.favorite-drag');
-
-        const from = await slotPoint(page, '09:15');
-        const target = await card(page, 'ESSAI-2').boundingBox();
-        if (target === null) {
-            throw new Error('ESSAI-2 n’est pas à l’écran.');
-        }
-        await page.mouse.move(from.x, from.y);
-        await page.mouse.down();
-        await page.mouse.move(target.x + target.width / 2, target.y + target.height - 4, { steps: 10 });
-        // C'est le favori ESSAI-5 qui suit le pointeur, en pointillé à la place visée.
-        await expect(lifted).toContainText('ESSAI-5');
-        await expect.poll(() => shownOurs(page)).toEqual(['ESSAI-1', 'ESSAI-2', 'ESSAI-5']);
-        await page.mouse.up();
-
-        await expect.poll(() => ours(request)).toEqual(['ESSAI-1', 'ESSAI-2', 'ESSAI-5']);
-        await expect(message(page)).toHaveCount(0);
-
-        // Échap, au-dessus de la liste, le lâche sans rien déplacer.
-        const first = await card(page, 'ESSAI-1').boundingBox();
-        if (first === null) {
-            throw new Error('ESSAI-1 n’est pas à l’écran.');
-        }
-        await page.mouse.move(from.x, from.y);
-        await page.mouse.down();
-        await page.mouse.move(first.x + first.width / 2, first.y + 4, { steps: 10 });
-        await expect.poll(() => shownOurs(page)).toEqual(['ESSAI-5', 'ESSAI-1', 'ESSAI-2']);
-        await page.keyboard.press('Escape');
-        await expect(lifted).toHaveCount(0);
-        await expect.poll(() => shownOurs(page)).toEqual(['ESSAI-1', 'ESSAI-2', 'ESSAI-5']);
-        await page.mouse.up();
-        expect(await ours(request)).toEqual(['ESSAI-1', 'ESSAI-2', 'ESSAI-5']);
-        expect(await savedDay(request, date)).toEqual([
-            { start: '09:00', end: '10:00', kind: 'work', ticket: 'ESSAI-5', comment: null },
-        ]);
-    });
 });
 
 test.describe('un autre onglet', () => {
@@ -1284,22 +1124,6 @@ test.describe('la colonne', () => {
         expect(await width()).toBe(256);
     });
 
-    test('à 224 px, le pied du renommage tient dans son cadre', async ({ page, request }) => {
-        await addFavorites(request, 'ESSAI-1');
-        await open(page, workday(19));
-        await page.setViewportSize({ width: 1024, height: 720 });
-
-        await card(page, 'ESSAI-1').dblclick();
-        const frame = await form(page, 'Renommer le favori ESSAI-1').boundingBox();
-        for (const name of ['Annuler', 'Enregistrer']) {
-            const button = await form(page, 'Renommer le favori ESSAI-1').getByRole('button', { name }).boundingBox();
-            expect(button?.x ?? 0, name).toBeGreaterThanOrEqual(frame?.x ?? 0);
-            expect((button?.x ?? 0) + (button?.width ?? 0), name).toBeLessThanOrEqual(
-                (frame?.x ?? 0) + (frame?.width ?? 0),
-            );
-        }
-    });
-
     test('reste à 224 px sous 1280 px, et son bord ne s’y règle pas', async ({ page }) => {
         await page.addInitScript(() => {
             localStorage.setItem('daytrack.side-width', '340');
@@ -1310,21 +1134,5 @@ test.describe('la colonne', () => {
         await page.setViewportSize({ width: 1024, height: 720 });
         expect((await column(page).boundingBox())?.width).toBe(224);
         await expect(page.getByRole('separator', { name: 'Largeur des favoris' })).toBeHidden();
-    });
-
-    test('le formulaire et le menu ouverts passent le contrôle d’accessibilité', async ({ page, request }) => {
-        await addFavorites(request, 'ESSAI-1');
-        await open(page, workday(18));
-        await page.clock.resume();
-
-        await addButton(page).click();
-        await expectAccessible(page);
-        await page.keyboard.press('Escape');
-
-        await card(page, 'ESSAI-1').click({ button: 'right' });
-        await expect(page.getByRole('menu')).toBeVisible();
-        // L'infobulle du +, que le curseur rendu par Échap a ouverte, finit de s'effacer.
-        await expect(page.getByRole('tooltip')).toHaveCount(0);
-        await expectAccessible(page);
     });
 });

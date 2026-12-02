@@ -21,14 +21,10 @@ import {
 import { useTicketField } from '../../../assets/day/TicketField';
 import { TicketWindow } from '../../../assets/day/TicketWindow';
 import { type FavoriteDrag, useFavorites } from '../../../assets/day/useFavorites';
-import {
-    type BlockDropTarget,
-    type GridEditing,
-    type PlacedWindow,
-    type ScopeChoice,
-    useGridEditing,
-    type WindowQuestion,
-} from '../../../assets/day/useGridEditing';
+import type { ScopeChoice, WindowQuestion } from '../../../assets/day/ticketWindowState';
+import type { BlockDropTarget } from '../../../assets/day/useGridDrag';
+import { type GridEditing, useGridEditing } from '../../../assets/day/useGridEditing';
+import type { PlacedWindow } from '../../../assets/day/useWindowPlacement';
 import { FavoriteList } from '../../../assets/favorites/favoriteList';
 import { type SlotChange, toSlotChanges } from '../../../assets/grid/changes';
 import {
@@ -52,6 +48,7 @@ import type { TicketCheck } from '../../../assets/jira/useTicketLookup';
 import { FakeFavoritesServer } from '../favorites/fakeFavoritesServer';
 import { FakeDayServer, type Request } from '../grid/fakeDayServer';
 import { memoryStorage, type Range, rangesOf, weeklyRule } from '../grid/support';
+import '../jsdom';
 
 /**
  * Les gestes de la grille, sans navigateur : useGridEditing monté sur une vraie
@@ -73,31 +70,6 @@ import { memoryStorage, type Range, rangesOf, weeklyRule } from '../grid/support
 
 // React vérifie que ses rendus de test passent par act().
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-// Ce que jsdom ne fait pas, et dont la grille et Radix se servent : il ne dessine ni ne
-// mesure rien.
-if (typeof globalThis.requestAnimationFrame !== 'function') {
-    globalThis.requestAnimationFrame = (callback) =>
-        setTimeout(() => {
-            callback(0);
-        }, 16) as unknown as number;
-    globalThis.cancelAnimationFrame = (id) => {
-        clearTimeout(id);
-    };
-}
-const drawable = Element.prototype as Partial<Pick<Element, 'scrollIntoView'>>;
-drawable.scrollIntoView ??= () => undefined;
-(globalThis as Partial<Pick<typeof globalThis, 'ResizeObserver'>>).ResizeObserver ??= class {
-    observe(): void {
-        // Rien ne change de taille.
-    }
-    unobserve(): void {
-        // Rien n'est observé.
-    }
-    disconnect(): void {
-        // Rien n'est observé.
-    }
-};
 
 /** Un mardi : la journée est travaillée. */
 export const DATE = '2026-10-06';
@@ -1342,7 +1314,7 @@ function RealScreen({ probe, top, favorites }: { probe: Probe; top: number; favo
                 loading={false}
                 busy={snapshot.busy}
                 now={null}
-                hintStart={null}
+                hint={null}
                 drop={null}
                 editing={editing}
                 onMenuOpen={() => {

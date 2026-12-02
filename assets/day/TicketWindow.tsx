@@ -19,26 +19,19 @@ import { TextArea } from '../components/TextArea';
 import { tokenPixels } from '../components/tokenPixels';
 import { Tooltip } from '../components/Tooltip';
 import { draftOf, quartersOf, typedComment } from '../grid/entry';
-import { MINUTES } from '../grid/quarter';
 import type { Recurrence } from '../grid/recurrence';
 import { describedTicket, type TicketInfo, tintOf } from '../jira/ticketInfo';
 import { useTickets } from '../jira/TicketsContext';
 import type { Lookup, TicketCheck } from '../jira/useTicketLookup';
 import { dayLabel } from './calendar';
 import { rangeLabel, windowSubtitle } from './messages';
-import {
-    draftClash,
-    type RecurrenceDraft,
-    recurrenceStart,
-    saveBlocked,
-    untilMinimum,
-    untilUnfinished,
-    type SeenDay,
-} from './recurrenceDraft';
+import { type RecurrenceDraft, recurrenceStart, saveBlocked, type SeenDay, untilMinimum } from './recurrenceDraft';
+import { recurrencePlan } from './recurrencePlan';
 import { RecurrenceSection } from './RecurrenceSection';
 import { rewrite } from './rewrite';
 import { saveOnEnter, TicketField, useTicketField } from './TicketField';
-import type { PlacedWindow, ScopeChoice, TicketWindow as TicketWindowState, WindowQuestion } from './useGridEditing';
+import type { ScopeChoice, TicketWindow as TicketWindowState, WindowQuestion } from './ticketWindowState';
+import type { PlacedWindow } from './useWindowPlacement';
 
 /**
  * Les fenêtres Nouveau ticket, Modifier le ticket et Modifier la sélection : ouvertes au
@@ -316,19 +309,12 @@ export function TicketWindow({
     // Une récurrence sans jour, ou sur un créneau qu'une autre prend déjà, une pause sans
     // ticket qui ne change rien ou à laquelle on tape un commentaire, de même : Entrée ne fait
     // rien, et le clic à côté dit le refus.
-    const quarters = quartersOf(target);
-    // La phrase dit la plage de la récurrence, qui peut déborder un bloc dont un quart
-    // d'heure était déjà pris le jour où elle s'est posée.
-    const start = linked?.start ?? quarters[0] ?? 0;
-    const end = linked?.end ?? (quarters.at(-1) ?? 0) + MINUTES;
     const seen: SeenDay = { date, workingDays, ongoing, settledAhead: settledAhead ?? NO_DAYS };
-    // Une date commencée se refuse d'abord : « Complétez la date. », pas un Enregistrer grisé.
-    const taken =
-        recurrence !== null &&
-        !untilUnfinished(recurrence) &&
-        draftClash(recurrence, linked, seen, today, start, end) !== null;
+    const plan = recurrence === null ? null : recurrencePlan(recurrence, linked, target, seen, today);
     const blocked =
-        saveBlocked(target, draft, recurrence, initialRecurrence, date, workingDays) || unknownTicket || taken;
+        saveBlocked(target, draft, recurrence, initialRecurrence, date, workingDays) ||
+        unknownTicket ||
+        plan?.taken === true;
     // Sur un jour passé, ce qu'on change au bloc qui revient ne vaut que pour cette fois : ses
     // prochaines fois gardent la teinte de la récurrence, le contenu du bloc à l'ouverture.
     const kept = linked !== null && date < today && target.kind === 'edit' ? target.block.content : null;
@@ -357,7 +343,7 @@ export function TicketWindow({
 
     /**
      * Valide le choix de la question. Le ticket tapé ne s'y juge que si la réponse l'écrit
-     * (useGridEditing.tsx) : un bloc qui revient dont Jira ne connaît plus le ticket
+     * (ticketWindowState.ts, checkOf) : un bloc qui revient dont Jira ne connaît plus le ticket
      * s'efface comme un autre.
      */
     const answer = () => {
@@ -390,7 +376,7 @@ export function TicketWindow({
             key={shown.key}
             open
             anchor={anchor}
-            // Au-dessus ou dessous, selon le rectangle que rend place (useGridEditing.tsx),
+            // Au-dessus ou dessous, selon le rectangle que rend place (useWindowPlacement.ts),
             // qui part du bord gauche de la fenêtre.
             side="top"
             align="start"
@@ -557,14 +543,13 @@ export function TicketWindow({
                                 {note}
                             </p>
                         )}
-                        {recurrence !== null && (
+                        {recurrence !== null && plan !== null && (
                             <RecurrenceSection
                                 draft={recurrence}
-                                day={seen}
+                                plan={plan}
+                                date={date}
+                                workingDays={workingDays}
                                 today={today}
-                                linked={linked}
-                                start={start}
-                                end={end}
                                 tint={tint}
                                 from={recurrenceStart(recurrence, linked, date, today, workingDays)}
                                 minimum={untilMinimum(recurrence, linked, date, today, workingDays)}

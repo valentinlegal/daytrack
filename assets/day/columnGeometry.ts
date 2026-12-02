@@ -26,7 +26,7 @@ export interface Point {
 }
 
 /** La zone qui fait défiler la grille, telle qu'on la voit, dans la fenêtre du navigateur. */
-export interface View {
+interface View {
     readonly top: number;
     readonly bottom: number;
     readonly left: number;

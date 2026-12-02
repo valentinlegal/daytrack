@@ -44,11 +44,11 @@ class DaySend
      * Le Jira qui a reçu ce jour (JiraConnection::$instance). Vide pour un envoi d'avant
      * qu'on le retienne, qui n'appartient alors à aucun.
      */
-    #[ORM\Column(length: 255, options: ['default' => ''])]
+    #[ORM\Column(length: JiraConnection::TEXT_MAX, options: ['default' => ''])]
     public private(set) string $instance;
 
     /** Le compte sous lequel ce jour y est parti, à qui appartiennent ses heures. */
-    #[ORM\Column(length: 128, options: ['default' => ''])]
+    #[ORM\Column(length: JiraConnection::ACCOUNT_ID_MAX, options: ['default' => ''])]
     public private(set) string $accountId;
 
     /** La v1 l'avait envoyée, puis la journée a changé : elle ne gardait pas l'heure de cet envoi. */

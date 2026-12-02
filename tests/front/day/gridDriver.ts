@@ -14,9 +14,11 @@ import {
     selectionShorten,
 } from '../../../assets/day/recurrenceDraft';
 import { takenRefusal } from '../../../assets/day/recurrenceText';
-import type { TicketWindow } from '../../../assets/day/useGridEditing';
+import type { TicketWindow } from '../../../assets/day/ticketWindowState';
 import type { SlotChange } from '../../../assets/grid/changes';
+import type { DayState } from '../../../assets/grid/day';
 import { paste as pasteOn } from '../../../assets/grid/clipboard';
+import { dropTicket } from '../../../assets/grid/drop';
 import * as Quarter from '../../../assets/grid/quarter';
 import {
     followRhythm,
@@ -399,7 +401,7 @@ export function apart(recurrences: readonly SlotChange[]): SlotChange[] {
 }
 
 /** Le plus de pas d'une suite ; FC_STEPS en joue davantage. */
-export const MAX_STEPS = Number(process.env.FC_STEPS ?? 30);
+const MAX_STEPS = Number(process.env.FC_STEPS ?? 30);
 
 /** La case « Récurrence », tirée plus souvent qu'un autre geste : ses rythmes et ses refus sont nombreux. */
 const recurrenceGesture = gesture.filter((drawn) => drawn.type === 'recurrence');
@@ -836,12 +838,27 @@ function shortenedOccurrence(
 }
 
 /**
- * Suppr sur la sélection. L'écran décide de la question sur la journée qu'il montre, puis la
- * juge de nouveau sur la journée enregistrée, une fois les gestes d'avant arrivés : posée sur
- * une fois entière, elle demande quelles fois effacer — la fois entière, quelle que soit la
- * réponse ; sur son haut ou son bas, quelles fois raccourcir — cette fois seulement, ce qui en
- * reste se détache ; avec les suivantes, une récurrence naît à ses nouvelles heures. Sinon, la
- * sélection s'efface. `select` refait la sélection, pour Suppr de nouveau après Annuler.
+ * Couper, Coller ou Suppr posent la question d'une récurrence sur la journée que laissent la
+ * fenêtre ouverte et les gestes encore en route, celle que le modèle tient déjà : le modèle dit si
+ * elle se pose. Vrai s'il faut voir ce que fait le geste avant le suivant : la question se pose déjà
+ * sur la journée affichée, et attend sa fenêtre sans que rien ne se fasse sur la grille, même si
+ * elle n'a plus lieu d'être ; ou une fenêtre est ouverte, que le geste attend.
+ */
+function seenFirst(bench: Bench, asked: (day: DayState) => object | null): boolean {
+    return asked(bench.snapshot().day) !== null || bench.editing.window !== null;
+}
+
+/** La question que le geste a posée, ou le geste fait sans elle, une fois que l'écran le montre. */
+async function untilShown(bench: Bench, what: string): Promise<void> {
+    await until(bench, () => asking(bench) || (bench.editing.window === null && !bench.snapshot().busy), what);
+}
+
+/**
+ * Suppr sur la sélection, la question décidée comme le dit le modèle (seenFirst) : posée sur une fois
+ * entière, elle demande quelles fois effacer — la fois entière, quelle que soit la réponse ; sur
+ * son haut ou son bas, quelles fois raccourcir — cette fois seulement, ce qui en reste se
+ * détache ; avec les suivantes, une récurrence naît à ses nouvelles heures. Sinon, la sélection
+ * s'efface. `select` refait la sélection, pour Suppr de nouveau après Annuler.
  */
 async function pressDelete(
     bench: Bench,
@@ -850,30 +867,24 @@ async function pressDelete(
     reply: Answer,
     select: () => void,
 ): Promise<void> {
-    const { day } = bench.snapshot();
     const head = bench.editing.selection.head;
-    const shown =
-        (selectionErase(day, quarters, bench.today, head) ?? selectionShorten(day, quarters, bench.today)) !== null;
-    bench.press('Delete');
-    if (!shown) {
-        change(model, fill(quarters, null));
-
-        return;
-    }
-    // La fenêtre attend les gestes d'avant pour s'ouvrir ; rien ne se fait sur la grille entre-temps.
-    await until(
+    const waits = seenFirst(
         bench,
-        () => asking(bench) || (bench.editing.window === null && !bench.snapshot().busy),
-        'la question de Suppr, ou l’effacement sans elle',
+        (day) => selectionErase(day, quarters, bench.today, head) ?? selectionShorten(day, quarters, bench.today),
     );
     const recurrence = erasedOccurrence(bench, model, quarters);
     const shortened = recurrence === null ? shortenedOccurrence(bench, model, quarters) : null;
+    bench.press('Delete');
     if (recurrence === null && shortened === null) {
-        expect(bench.question()).toBeUndefined();
+        if (waits) {
+            await untilShown(bench, 'l’effacement sans la question de Suppr');
+            expect(bench.question()).toBeUndefined();
+        }
         change(model, fill(quarters, null));
 
         return;
     }
+    await untilShown(bench, 'la question de Suppr');
     expect(bench.question()?.action.question).toBe(recurrence === null ? 'shorten' : 'erase');
     const answered = await answerQuestion(bench, reply, () => {
         select();
@@ -928,10 +939,10 @@ function undoModel(model: Model): void {
 }
 
 /**
- * Ctrl+X sur la sélection, comme Suppr : la question décidée sur la journée affichée, jugée de
- * nouveau sur la journée enregistrée. Cette fois seulement, la coupe ordinaire : le presse-papier
- * prend la sélection, sans récurrence. Avec les suivantes, la récurrence s'arrête à partir de cette
- * fois, et le presse-papier prend sa fois, avec son rythme et sa fin.
+ * Ctrl+X sur la sélection, comme Suppr : la question décidée comme le dit le modèle (seenFirst). Cette fois
+ * seulement, la coupe ordinaire : le presse-papier prend la sélection, sans récurrence. Avec les
+ * suivantes, la récurrence s'arrête à partir de cette fois, et le presse-papier prend sa fois,
+ * avec son rythme et sa fin.
  */
 async function pressCut(
     bench: Bench,
@@ -940,25 +951,20 @@ async function pressCut(
     reply: Answer,
     select: () => void,
 ): Promise<void> {
-    const shown = selectionCut(bench.snapshot().day, quarters, bench.today, bench.editing.selection.head) !== null;
-    bench.press('x', { ctrlKey: true });
-    if (!shown) {
-        cut(model, quarters);
-
-        return;
-    }
-    await until(
-        bench,
-        () => asking(bench) || (bench.editing.window === null && !bench.snapshot().busy),
-        'la question de Couper, ou la coupe sans elle',
-    );
+    const head = bench.editing.selection.head;
+    const waits = seenFirst(bench, (day) => selectionCut(day, quarters, bench.today, head));
     const recurrence = cutOccurrence(bench, model, quarters);
+    bench.press('x', { ctrlKey: true });
     if (recurrence === null) {
-        expect(bench.question()).toBeUndefined();
+        if (waits) {
+            await untilShown(bench, 'la coupe sans la question de Couper');
+            expect(bench.question()).toBeUndefined();
+        }
         cut(model, quarters);
 
         return;
     }
+    await untilShown(bench, 'la question de Couper');
     expect(bench.question()?.action.question).toBe('cut');
     // La journée affichée est à jour sous la question : son rythme se lit sur le serveur.
     const own = recordOf(bench, model, recurrence);
@@ -1156,24 +1162,23 @@ async function plainPaste(
     }
 }
 
-/** Coller sur la sélection poserait-il la question « Allonger », sur la journée affichée et le presse-papier de l'onglet ? */
-function pasteAsks(bench: Bench, quarters: readonly number[]): boolean {
+/** Faut-il voir ce que fait le collage avant le geste suivant, avec le presse-papier de l'onglet (seenFirst) ? */
+function pasteWaits(bench: Bench, quarters: readonly number[]): boolean {
     const clipboard = bench.session.clipboard();
     const result =
         clipboard === null || clipboard.recurrence !== undefined ? null : pasteOn(clipboard, selectQuarters(quarters));
 
-    return (
-        result?.kind === 'paste' &&
-        gestureExtension(bench.snapshot().day, result.changes, bench.today, 'paste') !== null
+    return seenFirst(bench, (day) =>
+        result?.kind === 'paste' ? gestureExtension(day, result.changes, bench.today, 'paste') : null,
     );
 }
 
 /**
  * Ctrl+V sur la sélection. Au bord d'un bloc qui revient, du même contenu, la question
- * « Allonger », décidée sur la journée affichée et jugée de nouveau sur la journée enregistrée ;
- * sinon, le collage. Le presse-papier tient une récurrence coupée, sur un jour qui la ferait
- * repartir : on attend que la journée soit à jour, comme quelqu'un qui la regarde, pour juger du
- * créneau sur ce que le serveur gardera — sauf `others`, les récurrences telles qu'elles seront.
+ * « Allonger », décidée comme le dit le modèle (seenFirst) ; sinon, le collage. Le presse-papier tient une
+ * récurrence coupée, sur un jour qui la ferait repartir : on attend que la journée soit à jour,
+ * comme quelqu'un qui la regarde, pour juger du créneau sur ce que le serveur gardera — sauf
+ * `others`, les récurrences telles qu'elles seront.
  */
 async function pressPaste(
     bench: Bench,
@@ -1190,26 +1195,20 @@ async function pressPaste(
             'la journée à jour, avant de coller',
         );
     }
-    const shown = pasteAsks(bench, quarters);
-    bench.press('v', { ctrlKey: true });
-    if (!shown) {
-        await plainPaste(bench, model, quarters, others);
-
-        return;
-    }
-    await until(
-        bench,
-        () => asking(bench) || (bench.editing.window === null && !bench.snapshot().busy),
-        'la question d’Allonger, ou le collage sans elle',
-    );
+    const waits = pasteWaits(bench, quarters);
     const cells = pasted(model, quarters);
     const extended = cells === null || cutRules.get(model) !== null ? null : extendedOccurrence(bench, model, cells);
+    bench.press('v', { ctrlKey: true });
     if (extended === null) {
-        expect(bench.question()).toBeUndefined();
+        if (waits) {
+            await untilShown(bench, 'le collage sans la question d’Allonger');
+            expect(bench.question()).toBeUndefined();
+        }
         await plainPaste(bench, model, quarters, others);
 
         return;
     }
+    await untilShown(bench, 'la question d’Allonger');
     await answerExtension(bench, model, extended, reply, () => {
         select();
         bench.press('v', { ctrlKey: true });
@@ -1218,35 +1217,23 @@ async function pressPaste(
 
 /**
  * Un favori déposé : au bord d'un bloc qui revient du même ticket, sans commentaire, la question
- * « Allonger ». L'écran en décide une fois la fenêtre d'avant enregistrée, sur la journée qu'il
- * montre alors : à jour, il doit la poser ; sinon, elle se juge sur la journée enregistrée.
+ * « Allonger », décidée comme pour couper ou coller (seenFirst).
  */
 async function dropOn(bench: Bench, model: Model, at: number, ticketOf: string, reply: Answer): Promise<void> {
     const written = fill([at], `${ticketOf}|`);
     const extended = extendedOccurrence(bench, model, written);
-    const settled = bench.editing.window === null && !bench.snapshot().busy && bench.slow.count === 0;
+    const waits = seenFirst(bench, (day) => gestureExtension(day, dropTicket(ticketOf, at), bench.today, 'replace'));
     bench.dropFavorite(ticketOf, at);
-    if (settled && extended === null) {
-        change(model, keeping(model, written));
-
-        return;
-    }
-    // Décidé sur une journée encore en route, le favori peut attendre qu'elle soit à jour pour
-    // se poser : on attend de voir ce qu'il fait avant le geste suivant.
-    await until(
-        bench,
-        () => asking(bench) || (!settled && bench.editing.window === null && !bench.snapshot().busy),
-        'la question d’Allonger, ou le favori posé sans elle',
-    );
-    if (!asking(bench)) {
-        expect(extended === null || !settled).toBe(true);
-        change(model, keeping(model, written));
-
-        return;
-    }
     if (extended === null) {
-        throw new Error(`La question « Allonger » est posée sur ${time(at)}, que le modèle n'allonge pas.`);
+        if (waits) {
+            await untilShown(bench, 'le favori posé sans la question d’Allonger');
+            expect(bench.question()).toBeUndefined();
+        }
+        change(model, keeping(model, written));
+
+        return;
     }
+    await untilShown(bench, 'la question d’Allonger');
     await answerExtension(bench, model, extended, reply, () => {
         bench.dropFavorite(ticketOf, at);
     });

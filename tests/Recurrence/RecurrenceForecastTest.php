@@ -460,6 +460,8 @@ final class RecurrenceForecastTest extends WebTestCase
     {
         $this->linkJira();
         [$daily] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
+        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 420]);
+        self::assertSame(200, $status);
         $rows = $this->dayRows();
 
         [$status, $sent] = $this->send('POST', '/api/days/'.self::THURSDAY.'/send', ['version' => self::intAt($this->day(self::THURSDAY), 'version')]);
@@ -467,6 +469,7 @@ final class RecurrenceForecastTest extends WebTestCase
         self::assertSame(200, $status, json_encode($sent, \JSON_THROW_ON_ERROR));
         self::assertSame('sent', self::at($sent, 'send', 'state'));
         self::assertSame($rows + 1, $this->dayRows());
+        self::assertSame(420, $sent['objective'], 'Elle naît avec l\'objectif habituel du moment.');
         self::assertSame([555 => $daily], $this->links(self::THURSDAY));
         self::assertSame(['OPS-12 2026-10-08 900'], $this->worklogs());
     }
@@ -1338,12 +1341,11 @@ final class RecurrenceForecastTest extends WebTestCase
         $today = $container->get(UserCalendar::class)->today();
         $repository = $container->get(RecurrenceRepository::class);
         $recurrences = $repository->findAll();
-        $skipped = $repository->skippedAfter($today);
-        $closed = $container->get(DaySendRepository::class)->closedAfter($today);
+        $clash = RecurrenceClash::after($today, $repository, $container->get(DaySendRepository::class));
         foreach ($recurrences as $one) {
             foreach ($recurrences as $other) {
                 if ($one !== $other) {
-                    self::assertNull(RecurrenceClash::first($one, $other, $today, $skipped, $closed), $one->id.' croise '.$other->id);
+                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
                 }
             }
         }

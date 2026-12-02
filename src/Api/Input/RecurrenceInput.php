@@ -3,13 +3,11 @@
 namespace App\Api\Input;
 
 use App\Day\Quarter;
-use App\Day\SlotContent;
 use App\Jira\TicketsExistInJira;
 use App\Recurrence\RecurrenceSpec;
 use App\Recurrence\SeenRecurrence;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
-use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 /**
  * « Enregistrer » dans la fenêtre d'un ticket ou d'une pause, avec sa case « Récurrence » :
@@ -21,6 +19,8 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 #[TicketsExistInJira]
 final readonly class RecurrenceInput implements NamesTickets
 {
+    use ChangesSlots;
+
     /**
      * @param list<SlotChangeInput> $changes
      */
@@ -41,37 +41,6 @@ final readonly class RecurrenceInput implements NamesTickets
     ) {
     }
 
-    public function namedTickets(): array
-    {
-        $tickets = [];
-        foreach ($this->changes as $index => $change) {
-            if (SlotChangeInput::WORK === $change->kind && null !== $change->ticket) {
-                $tickets[\sprintf('changes[%d].ticket', $index)] = $change->ticket;
-            }
-        }
-
-        return $tickets;
-    }
-
-    /**
-     * Chaque quart d'heure que la fenêtre écrit, par son début, et ce qu'il devient. Un
-     * créneau ne s'y relie jamais lui-même : c'est la récurrence réglée qui le pose.
-     *
-     * @return array<int, ?SlotContent>
-     */
-    public function quarters(): array
-    {
-        $quarters = [];
-        foreach ($this->changes as $change) {
-            $content = $change->content();
-            foreach ($change->quarters() as $start) {
-                $quarters[$start] = $content;
-            }
-        }
-
-        return $quarters;
-    }
-
     public function spec(): ?RecurrenceSpec
     {
         return $this->recurrence?->spec();
@@ -86,24 +55,6 @@ final readonly class RecurrenceInput implements NamesTickets
     public function followed(): ?Uuid
     {
         return null === $this->follows ? null : Uuid::fromString($this->follows);
-    }
-
-    #[Assert\Callback]
-    public function validateOverlap(ExecutionContextInterface $context): void
-    {
-        $seen = [];
-        foreach ($this->changes as $index => $change) {
-            foreach ($change->quarters() as $start) {
-                if (isset($seen[$start])) {
-                    $context->buildViolation('Deux créneaux du geste couvrent le même quart d\'heure.')
-                        ->atPath(\sprintf('changes[%d]', $index))
-                        ->addViolation();
-
-                    break;
-                }
-                $seen[$start] = true;
-            }
-        }
     }
 
     #[Assert\IsTrue(message: 'Un créneau de la fenêtre ne porte pas de récurrence : c\'est elle qui le pose.')]

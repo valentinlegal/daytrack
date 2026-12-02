@@ -4,7 +4,7 @@ import { isRecord } from './json';
  * L'envoi d'une journée sur Jira, tel que le serveur l'a enregistré (src/Sending/SendView.php) :
  * il se déduit de la base, jamais de la mémoire du navigateur, et survit à un rechargement.
  */
-export type SendState = 'nothing' | 'unsent' | 'sending' | 'sent' | 'modified' | 'partial' | 'unverified' | 'failed';
+type SendState = 'nothing' | 'unsent' | 'sending' | 'sent' | 'modified' | 'partial' | 'unverified' | 'failed';
 
 /** Pourquoi un ticket n'est pas arrivé dans Jira (src/Sending/TicketFailure.php). */
 export type TicketFailure =
@@ -22,7 +22,7 @@ export type TicketFailure =
 export type SendFailure = 'unreachable' | 'refused' | 'missing_scope';
 
 /** Un instant, dans le fuseau de l'utilisateur. */
-export interface SendMoment {
+interface SendMoment {
     /** « AAAA-MM-JJ ». */
     readonly date: string;
     /** « HH:MM ». */

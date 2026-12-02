@@ -1,0 +1,4 @@
+{
+  "about": "Les périmètres que DayTrack demande au jeton de Jira, dans l'ordre où l'aide les fait cocher. Le serveur (tests/Jira/JiraClientTest.php), qui les éprouve et les nomme dans ses refus, et l'écran (tests/front/jira/jiraStatus.test.ts), qui les fait cocher et les nomme sous le jeton enregistré, comparent leur liste à celle-ci : un écart ferait cocher un périmètre que le serveur ne demande pas, ou en oublierait un qu'il refuse.",
+  "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"]
+}

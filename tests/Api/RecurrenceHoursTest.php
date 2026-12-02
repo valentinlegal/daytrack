@@ -1141,12 +1141,11 @@ final class RecurrenceHoursTest extends WebTestCase
         $today = static::getContainer()->get(UserCalendar::class)->today();
         $repository = static::getContainer()->get(RecurrenceRepository::class);
         $recurrences = $repository->findAll();
-        $skipped = $repository->skippedAfter($today);
-        $closed = static::getContainer()->get(DaySendRepository::class)->closedAfter($today);
+        $clash = RecurrenceClash::after($today, $repository, static::getContainer()->get(DaySendRepository::class));
         foreach ($recurrences as $one) {
             foreach ($recurrences as $other) {
                 if ($one !== $other) {
-                    self::assertNull(RecurrenceClash::first($one, $other, $today, $skipped, $closed), $one->id.' croise '.$other->id);
+                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
                 }
             }
         }

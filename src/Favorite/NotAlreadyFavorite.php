@@ -10,5 +10,7 @@ use Symfony\Component\Validator\Constraint;
 #[\Attribute(\Attribute::TARGET_PROPERTY)]
 final class NotAlreadyFavorite extends Constraint
 {
-    public string $message = '{{ ticket }} est déjà dans vos favoris.';
+    public const string MESSAGE = '{{ ticket }} est déjà dans vos favoris.';
+
+    public string $message = self::MESSAGE;
 }

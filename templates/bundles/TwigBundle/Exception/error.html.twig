@@ -1,0 +1,65 @@
+{#
+    La page d'une erreur, pour tout le site hors de l'API : une adresse inconnue (404), une
+    autre demande refusée (4xx), une panne du serveur (5xx). En développement, Symfony montre
+    à sa place sa page de débogage ; celle-ci s'y voit sur /_error/404, /_error/405, /_error/500.
+
+    Elle ne dit que le code de l'erreur : ni l'adresse demandée, qu'on pourrait remplir d'un
+    faux message, ni le détail de l'erreur, qui va au journal. Elle ne lit rien de
+    l'application — ni la base, ni Jira, ni son JavaScript — : elle s'affiche quand ils sont
+    en panne. Sa feuille de style est l'entrée « error » (assets/styles/error-page.css), que
+    l'erreur d'affichage partage (assets/ScreenError.tsx).
+#}
+{% if status_code == 404 %}
+    {% set kind = 'missing' %}
+{% elseif status_code >= 500 %}
+    {% set kind = 'server' %}
+{% else %}
+    {% set kind = 'refused' %}
+{% endif %}
+{% set page = {
+    missing: {tab: 'page introuvable', title: 'Page introuvable', lead: "Aucune page de DayTrack n'a cette adresse."},
+    server: {tab: 'erreur du serveur', title: 'Erreur du serveur', lead: "DayTrack n'a pas pu afficher cette page. Rechargez-la dans un instant."},
+    refused: {tab: 'demande refusée', title: 'Demande refusée', lead: 'DayTrack ne peut pas traiter cette demande.'},
+}[kind] %}
+<!DOCTYPE html>
+<html lang="fr">
+    <head>
+        {{ include('_head.html.twig') }}
+        <title>DayTrack, {{ page.tab }}</title>
+        {{ encore_entry_link_tags('error') }}
+    </head>
+    <body>
+        <main class="error-page">
+            <section class="error-column" aria-labelledby="error-title">
+                {# Le logo carré de l'icône de l'onglet : contour et D à l'encre du thème, sur le fond de la page. #}
+                <svg class="error-logo" viewBox="0 0 1000 1000" role="img" aria-label="DayTrack">
+                    <path class="error-logo-frame" stroke-width="60" d="M200 30H800A170 170 0 0 1 970 200V800A170 170 0 0 1 800 970H200A170 170 0 0 1 30 800V200A170 170 0 0 1 200 30Z"/>
+                    <path fill="currentColor" d="M200 0H170A0 0 0 0 1 170 0V1000A0 0 0 0 1 170 1000H200A200 200 0 0 1 0 800V200A200 200 0 0 1 200 0Z"/>
+                    <path fill="currentColor" transform="translate(296.2 750) scale(0.7)" d="M68 0H240C352 0 419 -11 479 -41C593 -97 660 -219 660 -368C660 -508 602 -624 499 -686C441 -721 353 -739 237 -739H68ZM205 -131V-608H232C319 -608 366 -600 409 -578C479 -542 522 -463 522 -368C522 -279 481 -200 415 -164C374 -141 317 -131 235 -131Z"/>
+                </svg>
+                <div class="error-message">
+                    <div class="error-heading">
+                        <p class="error-code">Erreur {{ status_code }}</p>
+                        <h1 id="error-title" class="error-title">{{ page.title }}</h1>
+                    </div>
+                    <p class="error-lead">{{ page.lead }}</p>
+                    <div class="error-actions">
+                        {% if kind == 'server' %}
+                            <a class="error-button" href="/">Retour à la journée</a>
+                            {# Une adresse vide est celle de la page : elle se redemande telle quelle. #}
+                            <a class="error-button error-button-primary" href="">Recharger la page</a>
+                        {% else %}
+                            <a class="error-button error-button-primary" href="/">Retour à la journée</a>
+                        {% endif %}
+                    </div>
+                    {% if kind == 'server' %}
+                        <div class="error-foot">
+                            <p>Si l'erreur revient, le journal de DayTrack en donne la cause. Lancez cette commande dans le dossier de DayTrack, sur la machine qui l'héberge.</p>
+                            <pre class="error-command">docker compose logs daytrack</pre>
+                        </div>
+                    {% endif %}
+                </div>
+            </section>
+        </main>
+    </body>
+</html>

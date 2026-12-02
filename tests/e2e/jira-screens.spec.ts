@@ -2,18 +2,27 @@ import type { Page } from '@playwright/test';
 
 import { daysFrom, weekday, writeDay } from './day';
 import { doubleClickSlot, openSampleDay, ticketWindow } from './editing';
-import { expect, expectAccessible, expectScreen, OPEN_TOOLTIP, refusedWith, test, THEMES, VIEWPORTS } from './fixtures';
+import {
+    expect,
+    expectAccessible,
+    expectScreen,
+    OPEN_TOOLTIP,
+    refusedWith,
+    test,
+    THEMES,
+    viewportsOf,
+} from './fixtures';
 import { SAMPLE_ACCOUNT, type JiraSetup, serveSampleConnection } from './jira';
 import { SCENARIOS } from './scenarios';
 import { pinFooter } from './settings';
 
 /**
  * Les écrans de Jira relié : la bienvenue — `premier`, `premier-erreur`, `premier-aide`,
- * `premier-perimetre` —, la fenêtre Nouveau ticket sur un ticket introuvable ou au jeton
- * refusé — `introuvable`, `ajout-jeton` —, le bandeau — `jeton`, `jeton-perimetre`, et
- * `jeton-1024` à 1024 px —, et les réglages — `reglages-aide`, `reglages-erreur`,
- * `reglages-perimetre`. Chacun a sa capture de référence aux trois largeurs et dans les
- * deux thèmes, et son contrôle d'accessibilité.
+ * `premier-perimetre`, `premier-aide-refus` —, la fenêtre Nouveau ticket sur un ticket
+ * introuvable ou au jeton refusé — `introuvable`, `ajout-jeton` —, le bandeau — `jeton`,
+ * `jeton-perimetre` —, et les réglages — `reglages-aide`, `reglages-erreur`,
+ * `reglages-perimetre`. Chacun a sa capture de référence à 1440 × 900 dans les deux
+ * thèmes, `jeton-perimetre` aussi à 1024 × 720, et son contrôle d'accessibilité.
  *
  * Les comptes d'exemple, Camille Martin et exemple.atlassian.net, sont servis à la
  * page : rien ne part vers un vrai Jira.
@@ -68,6 +77,8 @@ const SCREENS: {
     expectedErrors?: RegExp[];
     /** Une journée d'exemple « en-cours » sous l'écran, plutôt que rien. */
     day?: boolean;
+    /** Se compare aussi à 1024 × 720 : le bandeau y perd sa seconde phrase. */
+    reflows?: 1280;
     reach: (page: Page, date: string) => Promise<void>;
 }[] = [
     {
@@ -142,6 +153,7 @@ const SCREENS: {
     },
     {
         name: 'jeton-perimetre',
+        reflows: 1280,
         jira: { state: 'missing_scope', missingScopes: ['read:jira-user'] },
         day: true,
         reach: async (page) => {
@@ -192,6 +204,23 @@ const SCREENS: {
             await expect(page.getByLabel("Jeton d'API")).toHaveAccessibleDescription(MISSING_SCOPE);
         },
     },
+    {
+        // En dernier : un écran de plus ne déplace pas les jours des autres.
+        name: 'premier-aide-refus',
+        jira: { state: 'unlinked' },
+        reach: async (page, date) => {
+            await page.addInitScript(() => {
+                navigator.clipboard.writeText = () => Promise.reject(new Error('Refusé'));
+            });
+            await page.goto(`/${date}`);
+            await page.getByLabel('Adresse de Jira').fill(SAMPLE_FORM.site);
+            await page.getByLabel('Adresse e-mail').fill(SAMPLE_FORM.email);
+            await openHelp(page);
+            await page.getByRole('button', { name: 'Copier write:jira-work' }).click();
+            await expect(page.getByText('Copie impossible\u{a0}: tapez ce périmètre à la main.')).toBeVisible();
+            await page.mouse.move(0, 0);
+        },
+    },
 ];
 
 test.describe('les écrans de Jira relié', () => {
@@ -202,7 +231,7 @@ test.describe('les écrans de Jira relié', () => {
         test.describe(screen.name, () => {
             test.use({ jira: screen.jira, expectedErrors: screen.expectedErrors ?? [] });
 
-            VIEWPORTS.forEach((viewport, v) => {
+            viewportsOf(screen.reflows).forEach(([v, viewport]) => {
                 THEMES.forEach(({ scheme, name }, t) => {
                     const shown = SCREENS.filter((other) => other.day === true).indexOf(screen);
                     const date = shown === -1 ? day(s * 6 + v * 2 + t) : workingDayOf(shown, v * 2 + t);

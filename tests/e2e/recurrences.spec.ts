@@ -1,6 +1,4 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-
-import { cell } from './calendar';
 import { addDays, claimDay, startTimeAt, weekdaysFrom, writeDay } from './day';
 import {
     blocks,
@@ -14,16 +12,13 @@ import {
     message,
     objectiveButton,
     objectiveWindow,
-    openAnyway,
     openDay,
     openSampleDay,
     rightClickSlot,
-    scrollGridTo,
     slot,
-    slots,
     ticketWindow,
 } from './editing';
-import { expect, expectAccessible, expectScreen, OPEN_TOOLTIP, refusedWith, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, OPEN_TOOLTIP, test, THEMES, VIEWPORTS, viewportsOf } from './fixtures';
 import {
     arrow,
     dayButton,
@@ -37,12 +32,12 @@ import {
     withdrawRecurrence,
 } from './recurrence';
 import { SCENARIOS } from './scenarios';
-import { clearSentDay, receivedWorklogs, sendButton, sendWindow } from './send';
 
 /**
- * La case « Récurrence » de la fenêtre d'un ticket ou d'une pause : la créer à la
- * souris et au clavier, ses refus, la flèche du bloc, un geste qui ne change que cette fois,
- * annuler qui rend la flèche ; et la fenêtre, plus haute, qui défile sur un écran court.
+ * La case « Récurrence » de la fenêtre d'un ticket : la créer à la souris, ses refus, la
+ * flèche du bloc, la question « quelles fois » et annuler qui rend tout. Les cas limites —
+ * jours à venir, envoyés ou fermés, collages, onglet resté ouvert — se prouvent sans
+ * navigateur (tests/front/day/grid*.test.tsx, tests/Recurrence/, tests/Api/).
  *
  * L'horloge du serveur ne s'avance pas d'ici : la pose du jour venu se prouve côté serveur
  * (tests/Recurrence/RecurrencePoserTest.php). Les parcours écrivent dans la base de
@@ -54,11 +49,11 @@ import { clearSentDay, receivedWorklogs, sendButton, sendWindow } from './send';
  * branches « aujourd'hui » se prouvent par PHPUnit (tests/Api/RecurrenceApiTest.php) et par le
  * faux serveur de Vitest (tests/front/grid/daySessionRecurrence.test.ts).
  *
- * Seul « un jour à venir » prend de vrais jours à venir du poste, pour que le serveur y
- * prévoie la récurrence : née sur un lundi à venir, elle ne revient que le lundi suivant, et
- * elle est retirée quand le parcours s'arrête, même s'il échoue. Ses captures, elles, se
- * prennent sur des blocs posés d'un jour de 2016, à venir pour le navigateur : à l'écran, une
- * fois prévue et une fois posée ne se distinguent pas.
+ * Seul « quelles fois changer, sur un jour à venir » prend de vrais jours à venir du poste,
+ * pour que le serveur y prévoie la récurrence, retirée quand le parcours s'arrête, même s'il
+ * échoue. Les captures des jours à venir, elles, se prennent sur des blocs posés d'un jour de
+ * 2016, à venir pour le navigateur : à l'écran, une fois prévue et une fois posée ne se
+ * distinguent pas.
  */
 
 const day = weekdaysFrom('2017-03-06');
@@ -74,425 +69,6 @@ function scopeWindow(page: Page, title: string): Locator {
     return page.getByRole('dialog', { name: title });
 }
 
-/** Le lundi de ce jour-là, ou celui d'après. */
-function mondayFrom(date: string): string {
-    return addDays(date, (8 - new Date(`${date}T12:00:00Z`).getUTCDay()) % 7);
-}
-
-test.describe('un jour à venir', () => {
-    test('montre sa récurrence comme ses autres blocs, comptée ; l’effacer ne vaut que cette fois, annuler la rend, même mis à 0h00 sans l’y ramener ; elle suit sa série jusque dans un onglet resté ouvert', async ({
-        page,
-        context,
-        request,
-    }) => {
-        const today = serverToday();
-        // Vus du serveur : le lundi à venir où elle naît, et le lundi d'après, qui la prévoit.
-        const first = claimDay(mondayFrom(addDays(today, 8)));
-        const ahead = claimDay(addDays(first, 7));
-        const daily = { start: '09:15', end: '09:30', ticket: 'OPS-12', comment: 'Daily' };
-        await postRecurrence(request, first, daily, [1], ahead);
-        try {
-            await startTimeAt(page, today, '08:00');
-            await openDay(page, ahead);
-            // La base de développement peut avoir ses propres récurrences : on ne regarde que celle-ci.
-            const block = blocks(page).filter({ hasText: 'Daily' });
-
-            await expect(block).toHaveCount(1);
-            await expect(block.getByRole('img', { name: 'Revient chaque lundi' })).toBeVisible();
-            await expect(cell(page, ahead)).not.toHaveAccessibleName(/non envoyé/);
-            await expect(page.getByRole('button', { name: 'Envoyer sur Jira' })).toBeVisible();
-            await expectGridMatchesBase(page, request, ahead);
-
-            // Effacée cette fois, choix d'avance de la question : un seul geste, et annuler la
-            // rend avec sa flèche.
-            await clickSlot(page, '09:15');
-            await page.keyboard.press('Delete');
-            await page.keyboard.press('Enter');
-            await expect(block).toHaveCount(0);
-            await expect(message(page)).toContainText('OPS-12');
-            await expectGridMatchesBase(page, request, ahead);
-            await page.keyboard.press('ControlOrMeta+z');
-            await expect(block.getByRole('img', { name: 'Revient chaque lundi' })).toBeVisible();
-            await expectGridMatchesBase(page, request, ahead);
-
-            // Mis à 0h00, il se ferme sur place : il n'avait que des fois prévues. Revenir à
-            // un objectif les rend.
-            await objectiveButton(page).click();
-            const objective = objectiveWindow(page);
-            await objective.getByLabel('Durée à travailler').fill('0h00');
-            await expect(objective.getByRole('status')).toContainText('posé par une récurrence, sera retiré.');
-            await objective.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(objective).toBeHidden();
-            await expect(page.getByText("Vos récurrences ne s'y posent pas.")).toBeVisible();
-            await expect(block).toHaveCount(0);
-            await objectiveButton(page).click();
-            await objective.getByRole('button', { name: 'Revenir à 7h30' }).click();
-            await objective.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(objective).toBeHidden();
-            await expect(block.getByRole('img', { name: 'Revient chaque lundi' })).toBeVisible();
-            await expectGridMatchesBase(page, request, ahead);
-
-            // Effacée cette fois, puis le jour mis à 0h00 : Ctrl+Z, sur la grille ouverte quand
-            // même, ne l'y ramène pas, et elle ne compte pas. Sa récurrence la retient, et
-            // « Revenir à 7h30 » la rend.
-            await clickSlot(page, '09:15');
-            await page.keyboard.press('Delete');
-            await page.keyboard.press('Enter');
-            await expect(block).toHaveCount(0);
-            await objectiveButton(page).click();
-            await objective.getByLabel('Durée à travailler').fill('0h00');
-            await objective.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(objective).toBeHidden();
-            // Vide, il se ferme ; le « Annuler » de l'effacement, resté affiché, agit encore.
-            await expect(openAnyway(page)).toBeVisible();
-            await message(page).getByRole('button', { name: 'Annuler' }).click();
-            await expect(message(page)).toHaveCount(0);
-            await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
-            await expect(block).toHaveCount(0);
-            await expect(objectiveButton(page)).toContainText('0h00');
-            await expectGridMatchesBase(page, request, ahead);
-
-            // Ctrl+Maj+Z refait l'effacement : revenu à 7h30, la fois reste effacée, et Ctrl+Z la rend.
-            await page.keyboard.press('ControlOrMeta+Shift+z');
-            await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
-            await objectiveButton(page).click();
-            await objective.getByRole('button', { name: 'Revenir à 7h30' }).click();
-            await objective.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(objective).toBeHidden();
-            await expect(block).toHaveCount(0);
-            await expectGridMatchesBase(page, request, ahead);
-            await clickSlot(page, '12:00');
-            await page.keyboard.press('ControlOrMeta+z');
-            await expect(block.getByRole('img', { name: 'Revient chaque lundi' })).toBeVisible();
-            await expectGridMatchesBase(page, request, ahead);
-
-            // Un autre onglet, resté ouvert sur ce lundi, a ouvert la confirmation de l'envoi.
-            const other = await context.newPage();
-            await startTimeAt(other, today, '08:00');
-            await openDay(other, ahead);
-            await sendButton(other).click();
-            const confirm = sendWindow(other, 'Envoyer sur Jira');
-            await expect(confirm.getByRole('listitem').filter({ hasText: 'OPS-12' })).toHaveCount(1);
-
-            // Depuis le lundi où elle est née, son commentaire change avec les suivantes : la
-            // fois suit sa série.
-            await openDay(page, first);
-            await doubleClickSlot(page, '09:15');
-            const window = ticketWindow(page, 'Modifier le ticket');
-            await window.getByLabel('Commentaire').fill('Daily changé');
-            await window.getByRole('button', { name: 'Enregistrer' }).click();
-            const modify = scopeWindow(page, 'Modifier une récurrence');
-            await modify.getByText('Cette fois et les suivantes').click();
-            await modify.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(modify).toBeHidden();
-            await openDay(page, ahead);
-            const changed = blocks(page).filter({ hasText: 'Daily changé' });
-            await expect(changed.getByRole('img', { name: 'Revient chaque lundi' })).toBeVisible();
-            await expectGridMatchesBase(page, request, ahead);
-
-            // L'onglet resté ouvert envoie l'ancien commentaire : refusé, rien ne part.
-            await confirm.getByRole('button', { name: 'Envoyer sur Jira' }).click();
-            await expect(message(other)).toContainText("La journée a changé entre-temps. Rien n'a été envoyé.");
-            await expect(blocks(other).filter({ hasText: 'Daily changé' })).toHaveCount(1);
-            expect(await receivedWorklogs(request, ahead)).toEqual([]);
-            await other.close();
-        } finally {
-            // Coupée, c'est la récurrence née de la coupe qui pose le bloc du premier lundi :
-            // la retirer suffit, la première l'a été par la coupe.
-            await withdrawRecurrence(request, first, daily, [1]);
-        }
-    });
-});
-
-/**
- * Le dernier jour du lundi au vendredi que l'API ouvre, de vingt-huit à trente jours devant :
- * aucun autre parcours n'en prend. Le même jour du mois d'avant n'est pas à venir : une
- * récurrence de chaque mois à cette date n'y tombe pas avant lui. Aucun, à la fin de février.
- */
-function lastOpenWeekday(today: string): string | undefined {
-    return [30, 29, 28]
-        .map((days) => addDays(today, days))
-        .find((day) => isoWeekday(day) <= 5 && monthBefore(day) <= today);
-}
-
-/** La base de développement peut avoir ses propres récurrences ce jour-là : le parcours s'en écarte. */
-async function skipUnlessFree(request: APIRequestContext, date: string): Promise<void> {
-    const shown = (await (await request.get(`/api/days/${date}`)).json()) as {
-        blocks: unknown[];
-        send: { state: string };
-    };
-    test.skip(
-        shown.blocks.length > 0 || shown.send.state !== 'nothing',
-        `Le ${date} n'est pas libre dans cette base : une récurrence y tombe, ou il est envoyé.`,
-    );
-}
-
-/** Le même jour du mois d'avant, ou le dernier de ce mois s'il est plus court. */
-function monthBefore(date: string): string {
-    const day = Number(date.slice(8));
-    const first = new Date(`${date.slice(0, 8)}01T12:00:00Z`);
-    first.setUTCMonth(first.getUTCMonth() - 1);
-    const previous = first.toISOString().slice(0, 8);
-    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-
-    return `${previous}${String(Math.min(day, last)).padStart(2, '0')}`;
-}
-
-/** Le nom d'une prochaine fois, comme le lit le lecteur d'écran : « Vendredi 11 décembre ». */
-function timeName(date: string): string {
-    const name = new Intl.DateTimeFormat('fr-FR', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        timeZone: 'UTC',
-    }).format(new Date(`${date}T12:00:00Z`));
-
-    return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-/** Le premier jour du lundi au vendredi de 2015 qui porte la même date du mois : aucun autre parcours n'y écrit. */
-function sameDateIn2015(date: string): string {
-    const day = Number(date.slice(8));
-    for (let month = 1; month <= 12; month += 1) {
-        const candidate = `2015-${String(month).padStart(2, '0')}-${date.slice(8)}`;
-        if (new Date(`${candidate}T12:00:00Z`).getUTCDate() === day && isoWeekday(candidate) <= 5) {
-            return candidate;
-        }
-    }
-    throw new Error(`Aucun jour de semaine de 2015 n'est le ${String(day)}.`);
-}
-
-test.describe('un jour à venir envoyé', () => {
-    // Le calendrier dit l'état d'envoi du jour, tel que la base le lit.
-    test.use({ marks: 'base' });
-
-    test('garde ce que l’envoi y a posé quand une récurrence naît ensuite, même vu d’un onglet resté ouvert ; vidé et renvoyé vide, il la reçoit', async ({
-        page,
-        context,
-        request,
-    }) => {
-        const today = serverToday();
-        // Une revue chaque mois, à la date du jour envoyé, née d'un jour de 2015 : à venir, elle
-        // ne tombe que sur lui, et ne se montre sur aucun jour d'un autre parcours.
-        const last = lastOpenWeekday(today);
-        test.skip(
-            last === undefined,
-            'À la fin de février, la revue de chaque mois tomberait aussi sur un jour proche.',
-        );
-        if (last === undefined) {
-            return;
-        }
-        const sent = claimDay(last);
-        const born = claimDay(sameDateIn2015(sent));
-        const review = { start: '07:15', end: '07:30', ticket: 'ESSAI-1', comment: 'Revue du jour envoyé' };
-        const rhythm = { kind: 'monthly_date', monthDay: Number(sent.slice(8)) } as const;
-        // La base de développement peut y avoir ses propres récurrences : envoyer puis vider le
-        // jour leur retirerait leur fois.
-        const shown = (await (await request.get(`/api/days/${sent}`)).json()) as {
-            blocks: unknown[];
-            send: { state: string };
-        };
-        test.skip(
-            shown.blocks.length > 0 || shown.send.state !== 'nothing',
-            `Le ${sent} n'est pas libre dans cette base : une récurrence y tombe, ou il est envoyé.`,
-        );
-        await writeDay(request, sent, [{ start: '14:00', end: '14:15', ticket: 'ESSAI-2', comment: 'Saisie envoyée' }]);
-        try {
-            await startTimeAt(page, today, '08:00');
-            await openDay(page, sent);
-            await sendButton(page).click();
-            await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-            await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-            const other = await context.newPage();
-            await startTimeAt(other, today, '08:00');
-            await openDay(other, sent);
-
-            await postRecurrence(request, born, review, [], sent, rhythm);
-
-            await openDay(page, sent);
-            const reviews = blocks(page).filter({ hasText: 'Revue du jour envoyé' });
-            const saved = blocks(page).filter({ hasText: 'Saisie envoyée' });
-            await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-            await expect(saved).toHaveCount(1);
-            await expect(reviews).toHaveCount(0);
-            await expect(cell(page, sent)).toHaveAccessibleName(/, envoyé$/);
-            await expectGridMatchesBase(page, request, sent);
-            // Sa fenêtre, depuis le jour où elle est née, ne l'y annonce pas.
-            await openDay(page, born);
-            await doubleClickSlot(page, '07:15');
-            await expect(ticketWindow(page, 'Modifier le ticket')).toBeVisible();
-            await expect(times(ticketWindow(page, 'Modifier le ticket'))).toHaveCount(0);
-            await page.keyboard.press('Escape');
-
-            // L'onglet resté ouvert n'est pas en retard : son geste passe, et annuler le défait,
-            // sans que la revue s'y montre.
-            const savedThere = blocks(other).filter({ hasText: 'Saisie envoyée' });
-            await clickSlot(other, '14:00');
-            await other.keyboard.press('Delete');
-            await expect(savedThere).toHaveCount(0);
-            await expect(sendButton(other)).toHaveAccessibleName("Renvoyer sur Jira, modifié depuis l'envoi");
-            await expectGridMatchesBase(other, request, sent);
-            await expect(savedThere).toHaveCount(0);
-            await expect(message(other)).not.toContainText('La journée a changé');
-            await other.keyboard.press('ControlOrMeta+z');
-            await expect(savedThere).toHaveCount(1);
-            await expect(sendButton(other)).toHaveText(/^Envoyé à/);
-            await expect(blocks(other).filter({ hasText: 'Revue du jour envoyé' })).toHaveCount(0);
-            await expectGridMatchesBase(other, request, sent);
-            await other.close();
-
-            // Vidé puis renvoyé vide, il n'a plus d'envoi : la revue s'y montre, prévue.
-            await openDay(page, sent);
-            await clickSlot(page, '14:00');
-            await page.keyboard.press('Delete');
-            await expect(saved).toHaveCount(0);
-            await sendButton(page).click();
-            await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-            await expect(reviews.getByRole('img', { name: /^Revient / })).toBeVisible();
-            await expect(sendButton(page)).toHaveAccessibleName('Envoyer sur Jira, journée non envoyée');
-            await expectGridMatchesBase(page, request, sent);
-            expect(await receivedWorklogs(request, sent)).toEqual([]);
-            await openDay(page, born);
-            await doubleClickSlot(page, '07:15');
-            await expect(times(ticketWindow(page, 'Modifier le ticket'))).toHaveCount(1);
-            await expect(times(ticketWindow(page, 'Modifier le ticket'))).toHaveAccessibleName(timeName(sent));
-            await page.keyboard.press('Escape');
-        } finally {
-            await withdrawRecurrence(request, born, review, []);
-        }
-    });
-});
-
-test.describe('un jour à venir envoyé, puis changé ailleurs', () => {
-    // L'onglet resté ouvert est refusé exprès : la journée a changé dans l'autre.
-    test.use({ expectedErrors: [refusedWith(409)] });
-
-    test('l’onglet qui montre encore la flèche d’une récurrence arrêtée ailleurs est en retard ; envoyé pendant une panne puis vidé, le jour redevient comme un autre, sa pause comprise', async ({
-        page,
-        context,
-        request,
-    }) => {
-        const today = serverToday();
-        // Vus du serveur : le lundi qui vient. Les autres parcours prennent les autres jours du
-        // mois, et leurs séries vont jusqu'à huit semaines, sauf le lundi de cette semaine-ci. Une
-        // récurrence de chaque mois à sa date n'y tombe sur aucun autre jour ouvert.
-        const sent = claimDay(nextWeekday(today, 1, 0));
-        const born = claimDay(sameDateIn2015(sent));
-        const rhythm = { kind: 'monthly_date', monthDay: Number(sent.slice(8)) } as const;
-        await skipUnlessFree(request, sent);
-
-        // L'onglet resté ouvert. La journée d'abord : l'écrire remplace tout, la fois prévue comprise.
-        const stopped = { start: '08:15', end: '08:30', ticket: 'ESSAI-1', comment: 'Revue arrêtée ailleurs' };
-        await writeDay(request, sent, [{ start: '14:00', end: '14:15', ticket: 'ESSAI-2', comment: 'Saisie envoyée' }]);
-        await postRecurrence(request, born, stopped, [], null, rhythm);
-        try {
-            await startTimeAt(page, today, '08:00');
-            await openDay(page, sent);
-            await sendButton(page).click();
-            await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-            await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-            const reviews = blocks(page).filter({ hasText: 'Revue arrêtée ailleurs' });
-            await expect(reviews.getByRole('img', { name: /^Revient / })).toBeVisible();
-
-            // Dans un autre onglet, depuis le jour où elle est née, la revue s'arrête : la fois que
-            // l'envoi a posée reste, sans flèche, et la journée change.
-            const other = await context.newPage();
-            await startTimeAt(other, today, '08:00');
-            await openDay(other, born);
-            await doubleClickSlot(other, '08:15');
-            const window = ticketWindow(other, 'Modifier le ticket');
-            await recurrenceBox(window).click();
-            await window.getByRole('button', { name: 'Enregistrer' }).click();
-            await expect(window).toBeHidden();
-            await other.close();
-
-            // L'onglet resté ouvert la montre encore, et demande quelles fois effacer : son effacement
-            // est refusé, sans rien écrire, et la journée relue la montre sans flèche.
-            await clickSlot(page, '08:15');
-            await page.keyboard.press('Delete');
-            const question = scopeWindow(page, 'Effacer une récurrence');
-            await expect(question.getByRole('radio', { name: 'Cette fois seulement' })).toBeFocused();
-            await page.keyboard.press('Enter');
-            await expect(question).toBeHidden();
-            await expect(message(page)).toContainText('La journée a changé entre-temps');
-            await expect(reviews).toHaveCount(1);
-            await expect(reviews.getByRole('img', { name: /^Revient / })).toHaveCount(0);
-            await expectGridMatchesBase(page, request, sent);
-
-            // Relu, il l'efface sans question, et Ctrl+Z la rend.
-            await clickSlot(page, '08:15');
-            await page.keyboard.press('Delete');
-            await expect(question).toBeHidden();
-            await expect(reviews).toHaveCount(0);
-            await expectGridMatchesBase(page, request, sent);
-            await page.keyboard.press('ControlOrMeta+z');
-            await expect(reviews).toHaveCount(1);
-            await expect(page.getByText('La journée a changé entre-temps')).toHaveCount(0);
-            await expect(sendButton(page)).toHaveText(/^Envoyé à/);
-            await expectGridMatchesBase(page, request, sent);
-        } finally {
-            await clearSentDay(request, sent);
-            await withdrawRecurrence(request, born, stopped, []);
-        }
-
-        // L'envoi raté. Le seul ticket du jour, que Jira ne sait pas lire : l'envoi échoue sans rien
-        // écrire. La journée d'abord, comme plus haut.
-        const lunch = { start: '12:00', end: '12:30' };
-        const review = { start: '08:15', end: '08:30', ticket: 'ESSAI-1', comment: 'Revue du jour rouvert' };
-        await writeDay(request, sent, [{ start: '14:00', end: '14:15', ticket: 'PANNE-1' }]);
-        await postRecurrence(request, born, lunch, [], null, rhythm);
-        try {
-            await openDay(page, sent);
-            const lunches = blocks(page).filter({ hasText: 'Pause' });
-            await expect(lunches.getByRole('img', { name: /^Revient / })).toBeVisible();
-            await sendButton(page).click();
-            await sendWindow(page, 'Envoyer sur Jira').getByRole('button', { name: 'Envoyer sur Jira' }).click();
-            await expect(sendWindow(page, "Échec de l'envoi")).toContainText("rien n'a été envoyé");
-            await page.keyboard.press('Escape');
-            await expect(sendButton(page)).toHaveAccessibleName("Réessayer l'envoi, échec");
-
-            // Une revue naît ensuite, chaque mois à sa date : l'envoi raté garde le jour tel qu'il l'a
-            // posé, tant qu'il a son ticket.
-            await postRecurrence(request, born, review, [], null, rhythm);
-            await openDay(page, sent);
-            const reviews = blocks(page).filter({ hasText: 'Revue du jour rouvert' });
-            await expect(blocks(page).filter({ hasText: 'PANNE-1' })).toHaveCount(1);
-            await expect(reviews).toHaveCount(0);
-            await expectGridMatchesBase(page, request, sent);
-
-            // Vidé de son ticket, Jira n'a rien de lui : la revue s'y montre, et la pause redevient prévue.
-            await clickSlot(page, '14:00');
-            await page.keyboard.press('Delete');
-            await expect(reviews.getByRole('img', { name: /^Revient / })).toBeVisible();
-            await expect(lunches.getByRole('img', { name: /^Revient / })).toBeVisible();
-            await expect(sendButton(page)).toHaveAccessibleName('Envoyer sur Jira, journée non envoyée');
-            await expectGridMatchesBase(page, request, sent);
-            expect(await receivedWorklogs(request, sent)).toEqual([]);
-
-            // Ctrl+Z rend le ticket ; rien ne referme le jour.
-            await page.keyboard.press('ControlOrMeta+z');
-            await expect(blocks(page).filter({ hasText: 'PANNE-1' })).toHaveCount(1);
-            await expect(reviews).toHaveCount(1);
-            await expectGridMatchesBase(page, request, sent);
-            await page.keyboard.press('ControlOrMeta+Shift+z');
-            await expect(blocks(page).filter({ hasText: 'PANNE-1' })).toHaveCount(0);
-            await expectGridMatchesBase(page, request, sent);
-
-            // La pause suit de nouveau sa série : arrêtée depuis le jour où elle est née, elle n'y est plus.
-            await withdrawRecurrence(request, born, lunch, []);
-            await openDay(page, sent);
-            await expect(lunches).toHaveCount(0);
-            await expect(reviews).toHaveCount(1);
-            await expectGridMatchesBase(page, request, sent);
-        } finally {
-            // Retirées d'abord : la journée vidée n'a plus rien à envoyer.
-            await withdrawRecurrence(request, born, review, []);
-            await withdrawRecurrence(request, born, lunch, []);
-            await clearSentDay(request, sent);
-        }
-    });
-});
-
 test.describe('quelles fois changer, sur un jour à venir', () => {
     test('modifier puis effacer, cette fois seulement ou avec les suivantes, et annuler rend tout', async ({
         page,
@@ -501,11 +77,11 @@ test.describe('quelles fois changer, sur un jour à venir', () => {
         const today = serverToday();
         // Vus du serveur : le prochain jeudi, où elle naît, celui qu'on touche, et celui d'après,
         // à 16:15, sous un nom à lui — la base de développement a ses propres récurrences, les
-        // lundis, mercredis et vendredis, et l'API ne va pas au-delà de trente jours. Elle finit
+        // lundis, mercredis et vendredis, et l'API ne va pas au-delà du mois suivant. Elle finit
         // avant la quatrième semaine, dont le jeudi revient à recurrence-reshape.spec.ts.
-        const first = claimDay(nextWeekday(today, 4, 0));
-        const ahead = claimDay(addDays(first, 7));
-        const after = claimDay(addDays(first, 14));
+        const first = await claimDay(request, nextWeekday(today, 4, 0));
+        const ahead = await claimDay(request, addDays(first, 7));
+        const after = await claimDay(request, addDays(first, 14));
         const daily = { start: '16:15', end: '16:30', ticket: 'OPS-12', comment: 'Revue parcours' };
         await postRecurrence(request, first, daily, [4], after);
         const onDay = (text: string) => blocks(page).filter({ hasText: text });
@@ -584,7 +160,7 @@ test.describe('un jour mis à 0h00 après coup', () => {
         page,
         request,
     }) => {
-        const date = claimDay(day(17));
+        const date = day(17);
         await writeDay(request, date, MORNING);
         await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], date);
         await startTimeAt(page, date, '15:20');
@@ -626,7 +202,7 @@ test.describe('créer une récurrence', () => {
         page,
         request,
     }) => {
-        const date = claimDay(day(1));
+        const date = day(1);
         await writeDay(request, date, []);
         await startTimeAt(page, date, '08:00');
         await openDay(page, date);
@@ -678,36 +254,11 @@ test.describe('créer une récurrence', () => {
         expect(saved.recurrences[id]).toMatchObject({ weekdays: [1, 2, 3, 4, 5], until: end, firstDay: date });
     });
 
-    test('au clavier, sur une pause : Espace coche la case, Entrée enregistre', async ({ page, request }) => {
-        const date = claimDay(day(2));
-        await writeDay(request, date, MORNING);
-        await startTimeAt(page, date, '08:00');
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '12:45');
-        const window = ticketWindow(page, 'Modifier la pause');
-        await expect(window.getByRole('button', { name: 'Enregistrer' })).toHaveAttribute('aria-disabled', 'true');
-        // Ticket, Commentaire, puis la case.
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Tab');
-        await expect(recurrenceBox(window)).toBeFocused();
-        await page.keyboard.press('Space');
-        await expect(recurrenceBox(window)).toBeChecked();
-        // Une pause qui revient s'enregistre sans ticket.
-        await expect(window.getByRole('button', { name: 'Enregistrer' })).not.toHaveAttribute('aria-disabled', 'true');
-        await until(window).fill(day(4));
-        await until(window).press('Enter');
-
-        await expect(window).toBeHidden();
-        await expect(arrow(page, 'Revient chaque mercredi')).toBeVisible();
-        await expectGridMatchesBase(page, request, date);
-    });
-
     test('refuse, sous leur champ, aucun jour, une date commencée, une fin avant le bloc', async ({
         page,
         request,
     }) => {
-        const date = claimDay(day(3));
+        const date = day(3);
         await writeDay(request, date, MORNING);
         await startTimeAt(page, date, '08:00');
         await openDay(page, date);
@@ -756,61 +307,11 @@ test.describe('créer une récurrence', () => {
 });
 
 test.describe('un bloc qui revient', () => {
-    test('effacer cette fois seulement, au clavier, et annuler rend le bloc et sa flèche', async ({
-        page,
-        request,
-    }) => {
-        const date = claimDay(day(6));
-        await writeDay(request, date, MORNING);
-        await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], day(8));
-        await startTimeAt(page, date, '08:00');
-        await openDay(page, date);
-        await expect(arrow(page, 'Revient chaque semaine, du lundi au vendredi')).toBeVisible();
-
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('Delete');
-        const question = scopeWindow(page, 'Effacer une récurrence');
-        await expect(question.getByRole('radio', { name: 'Cette fois seulement' })).toBeFocused();
-        await page.keyboard.press('Enter');
-        await expect(question).toBeHidden();
-        await expect(message(page)).toContainText('OPS-12 effacé');
-        await expect(arrow(page, 'Revient chaque semaine, du lundi au vendredi')).toBeHidden();
-        await expectGridMatchesBase(page, request, date);
-
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(arrow(page, 'Revient chaque semaine, du lundi au vendredi')).toBeVisible();
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('coller par-dessus le détache : il perd sa flèche, et copier ne la garde pas', async ({ page, request }) => {
-        const date = claimDay(day(7));
-        await writeDay(request, date, MORNING);
-        await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], day(8));
-        await startTimeAt(page, date, '08:00');
-        await openDay(page, date);
-
-        // Le Daily copié, collé sur 14:00 : une saisie ordinaire, sans flèche.
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('ControlOrMeta+C');
-        await clickSlot(page, '14:00');
-        await page.keyboard.press('ControlOrMeta+V');
-        await expect(blocks(page).filter({ hasText: 'OPS-12' })).toHaveCount(2);
-        await expect(arrow(page, 'Revient chaque semaine, du lundi au vendredi')).toHaveCount(1);
-
-        // SHOP-482 collé sur le Daily : cette fois seulement.
-        await clickSlot(page, '10:00');
-        await page.keyboard.press('ControlOrMeta+C');
-        await clickSlot(page, '09:15');
-        await page.keyboard.press('ControlOrMeta+V');
-        await expect(arrow(page, 'Revient chaque semaine, du lundi au vendredi')).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-    });
-
     test('d’un jour passé, garde sa case cochée : à la réouverture, après les réglages ou un autre jour', async ({
         page,
         request,
     }) => {
-        const date = claimDay(day(20));
+        const date = day(20);
         await writeDay(request, date, MORNING);
         await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], day(21));
         await startTimeAt(page, day(22), '08:00');
@@ -840,7 +341,7 @@ test.describe('un bloc qui revient', () => {
     });
 
     test('décocher la case l’arrête : le bloc reste, sans flèche', async ({ page, request }) => {
-        const date = claimDay(day(9));
+        const date = day(9);
         await writeDay(request, date, MORNING);
         await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], day(12));
         await startTimeAt(page, date, '08:00');
@@ -864,81 +365,11 @@ test.describe('un bloc qui revient', () => {
     });
 });
 
-test.describe('un jour fermé', () => {
-    test('mis à 0h00, vide, il dit que les récurrences ne s’y posent pas, et « Saisir quand même » n’en pose aucune', async ({
-        page,
-        request,
-    }) => {
-        const date = claimDay(day(13));
-        const off = claimDay(day(14));
-        await writeDay(request, date, MORNING);
-        await postRecurrence(request, date, MORNING[0] ?? { start: '', end: '' }, [1, 2, 3, 4, 5], day(15));
-        // Le lendemain, un congé : objectif à 0h00.
-        await writeDay(request, off, [], 0);
-        await startTimeAt(page, off, '08:00');
-        await openDay(page, off);
-
-        await expect(
-            page
-                .getByText('Avec un objectif à 0h00, ce jour n’est pas travaillé.')
-                .or(page.getByText("Avec un objectif à 0h00, ce jour n'est pas travaillé.")),
-        ).toBeVisible();
-        await expect(page.getByText("Vos récurrences ne s'y posent pas.")).toBeVisible();
-        await page.getByRole('button', { name: 'Saisir quand même' }).click();
-        await expect(blocks(page)).toHaveCount(0);
-        await expectGridMatchesBase(page, request, off);
-    });
-
-    test('sans récurrence qui y tombe, il n’en dit rien', async ({ page, request }) => {
-        const off = claimDay(day(16));
-        await writeDay(request, off, [], 0);
-        await startTimeAt(page, off, '08:00');
-        await openDay(page, off);
-
-        await expect(page.getByRole('button', { name: 'Saisir quand même' })).toBeVisible();
-        await expect(page.getByText("Vos récurrences ne s'y posent pas.")).toBeHidden();
-    });
-});
-
-test.describe('la fenêtre d’un ticket qui revient, sur un écran court', () => {
-    for (const [index, viewport] of [
-        [10, { width: 1440, height: 640 }],
-        [11, { width: 1024, height: 720 }],
-    ] as const) {
-        test(`tient en ${String(viewport.width)} × ${String(viewport.height)} : son pied visible, Tab amène « Jusqu’au » à l’écran`, async ({
-            page,
-            request,
-        }) => {
-            const date = claimDay(day(index));
-            await writeDay(request, date, MORNING);
-            await page.setViewportSize(viewport);
-            await startTimeAt(page, date, '15:20');
-            await openDay(page, date);
-            await scrollGridTo(page, '11:00');
-            await doubleClickSlot(page, '15:15');
-            const window = ticketWindow(page);
-            await window.getByLabel('Ticket').fill('OPS-21');
-            await recurrenceBox(window).click();
-
-            await expect(window.getByRole('button', { name: 'Enregistrer' })).toBeInViewport({ ratio: 1 });
-            await expect(window.getByRole('heading', { name: 'Nouveau ticket' })).toBeInViewport({ ratio: 1 });
-            const shown = await window.boundingBox();
-            expect((shown?.y ?? -1) >= 0 && (shown?.y ?? 0) + (shown?.height ?? 0) <= viewport.height).toBe(true);
-
-            await until(window).focus();
-            await expect(until(window)).toBeInViewport({ ratio: 1 });
-            await page.keyboard.press('Escape');
-            await expect(window).toBeHidden();
-            await expect(slot(page, '15:15')).toBeVisible();
-        });
-    }
-});
-
 /**
  * Les états des récurrences, sur la journée d'exemple « en-cours » à 15:20 : la case
  * décochée et cochée dans Nouveau ticket, et la journée où le Daily et le déjeuner
- * reviennent. Chacun a sa capture de
- * référence aux trois largeurs et dans les deux thèmes, et son contrôle d'accessibilité.
+ * reviennent. Chacun a sa capture de référence à 1440 × 900, dans les deux thèmes, et
+ * son contrôle d'accessibilité.
  */
 const recurrenceDay = weekdaysFrom('2016-03-07');
 const ENTRIES = SCENARIOS[0]?.entries ?? [];
@@ -1095,7 +526,7 @@ const SCOPE_SCREENS: { name: string; reach: (page: Page) => Promise<void> }[] = 
 
 test.describe('la question « quelles fois », à l’écran', () => {
     SCOPE_SCREENS.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf().forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = scopeDay(s * 6 + v * 2 + t);
 
@@ -1188,7 +619,7 @@ test.describe('la question de Suppr, sur un bloc en bas de l’écran', () => {
 
 test.describe('les écrans des récurrences', () => {
     SCREENS.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf().forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = recurrenceDay(s * 6 + v * 2 + t);
 
@@ -1300,7 +731,7 @@ const AHEAD_SCREENS: {
 
 test.describe('les jours à venir et les congés, à l’écran', () => {
     AHEAD_SCREENS.forEach((screen, s) => {
-        VIEWPORTS.forEach((viewport, v) => {
+        viewportsOf().forEach(([v, viewport]) => {
             THEMES.forEach(({ scheme, name }, t) => {
                 const date = aheadDay(s * 6 + v * 2 + t);
 
@@ -1308,7 +739,7 @@ test.describe('les jours à venir et les congés, à l’écran', () => {
                     page,
                     request,
                 }, testInfo) => {
-                    claimDay(date);
+                    await claimDay(request, date);
                     await page.setViewportSize(viewport);
                     await page.emulateMedia({ colorScheme: scheme });
 

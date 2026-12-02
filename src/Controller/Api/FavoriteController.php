@@ -2,16 +2,13 @@
 
 namespace App\Controller\Api;
 
-use App\Api\ApiError;
-use App\Api\FieldRefusal;
 use App\Api\Input\FavoriteInput;
 use App\Api\Input\FavoriteNameInput;
 use App\Api\Input\FavoriteOrderInput;
 use App\Api\JsonPayload;
+use App\Api\Refusal;
 use App\Entity\Favorite;
-use App\Favorite\DuplicateFavorite;
 use App\Favorite\FavoriteWriter;
-use App\Favorite\NotAlreadyFavorite;
 use App\Jira\TicketBook;
 use App\Repository\FavoriteRepository;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -47,15 +44,7 @@ final class FavoriteController extends AbstractController
     #[Route('', name: 'api_favorites_add', methods: ['POST'])]
     public function add(#[JsonPayload] FavoriteInput $input): JsonResponse
     {
-        try {
-            $this->writer->add($input->ticket(), $input->name, $input->position);
-        } catch (DuplicateFavorite) {
-            // Ajouté par un autre onglet entre la validation et l'écriture : le même refus
-            // que celui de la validation, sous le champ.
-            $constraint = new NotAlreadyFavorite();
-
-            throw FieldRefusal::under($input, 'ticket', $constraint, $constraint->message, ['{{ ticket }}' => $input->ticket()], $input->ticket());
-        }
+        $this->writer->add($input->ticket(), $input->name, $input->position);
 
         return $this->list(Response::HTTP_CREATED);
     }
@@ -63,22 +52,40 @@ final class FavoriteController extends AbstractController
     #[Route('/{id}', name: 'api_favorites_rename', requirements: ['id' => Requirement::UUID], methods: ['PATCH'])]
     public function rename(Uuid $id, #[JsonPayload] FavoriteNameInput $input): JsonResponse
     {
-        return $this->writer->rename($id, $input->name) ? $this->list() : $this->list(Response::HTTP_NOT_FOUND, ApiError::NotFound);
+        try {
+            $this->writer->rename($id, $input->name);
+        } catch (Refusal $refusal) {
+            return $this->list(refusal: $refusal);
+        }
+
+        return $this->list();
     }
 
     #[Route('/{id}', name: 'api_favorites_remove', requirements: ['id' => Requirement::UUID], methods: ['DELETE'])]
     public function remove(Uuid $id): JsonResponse
     {
-        return $this->writer->remove($id) ? $this->list() : $this->list(Response::HTTP_NOT_FOUND, ApiError::NotFound);
+        try {
+            $this->writer->remove($id);
+        } catch (Refusal $refusal) {
+            return $this->list(refusal: $refusal);
+        }
+
+        return $this->list();
     }
 
     #[Route('/order', name: 'api_favorites_order', methods: ['PUT'])]
     public function reorder(#[JsonPayload] FavoriteOrderInput $input): JsonResponse
     {
-        return $this->writer->reorder($input->uuids()) ? $this->list() : $this->list(Response::HTTP_CONFLICT, ApiError::Stale);
+        try {
+            $this->writer->reorder($input->uuids());
+        } catch (Refusal $refusal) {
+            return $this->list(refusal: $refusal);
+        }
+
+        return $this->list();
     }
 
-    private function list(int $status = Response::HTTP_OK, ?ApiError $error = null): JsonResponse
+    private function list(int $status = Response::HTTP_OK, ?Refusal $refusal = null): JsonResponse
     {
         $ordered = $this->favorites->ordered();
         $body = [
@@ -88,6 +95,6 @@ final class FavoriteController extends AbstractController
             'tickets' => (object) $this->tickets->describe(array_map(static fn (Favorite $favorite): string => $favorite->ticket, $ordered)),
         ];
 
-        return $this->json(null === $error ? $body : $error->body() + $body, $status);
+        return null === $refusal ? $this->json($body, $status) : $this->json($refusal->body() + $body, $refusal->getStatusCode());
     }
 }

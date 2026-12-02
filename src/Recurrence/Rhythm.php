@@ -112,7 +112,8 @@ final readonly class Rhythm
 
     /**
      * Le jour où un rythme mensuel tombe dans ce mois, ou null s'il n'y tombe pas : le 31 d'un
-     * mois de 30 jours. Un rythme à la semaine n'a pas de jour du mois.
+     * mois de 30 jours. Un rythme à la semaine n'a pas de jour du mois. Le navigateur le trouve
+     * de même, sur les cas de tests/cases/recurrence-rules.json.
      */
     public function dayIn(int $year, int $month): ?\DateTimeImmutable
     {

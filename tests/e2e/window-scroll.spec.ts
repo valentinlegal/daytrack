@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
 import { addDays, claimDay, startTimeAt, weekdaysFrom, writeDay } from './day';
 import { doubleClickSlot, openDay, scrollGridTo, slot, ticketWindow } from './editing';
@@ -8,10 +8,10 @@ import { isoWeekday, postRecurrence, recurrenceBox, serveOngoing } from './recur
 /**
  * Une fenêtre plus haute que la place en prend toute la hauteur : l'en-tête et le pied
  * restent, le contenu défile entre les deux (Popover.tsx). Sur un écran très bas, la
- * fenêtre d'un ticket l'est déjà ; celle d'un ticket qui revient l'est sur un portable
- * (tests/e2e/recurrences.spec.ts). Une fenêtre qui grandit — sa case « Récurrence » cochée, un
- * refus — le fait vers le bas, sans bouger ; seul un navigateur qu'on réduit la replace quand
- * elle ne tient plus entière nulle part.
+ * fenêtre d'un ticket l'est déjà ; celle d'un ticket qui revient l'est sur un portable. Une
+ * fenêtre qui grandit — sa case « Récurrence » cochée, un refus — le fait vers le bas, sans
+ * bouger ; seul un navigateur qu'on réduit la replace quand elle ne tient plus entière nulle
+ * part.
  */
 
 const day = weekdaysFrom('2018-01-08');
@@ -33,8 +33,8 @@ async function box(locator: Locator) {
 }
 
 /** Chaque parcours a son jour : ils tournent en même temps. */
-async function openShortWindow(page: Page, index: number, time: string): Promise<Locator> {
-    const date = claimDay(day(index));
+async function openShortWindow(page: Page, request: APIRequestContext, index: number, time: string): Promise<Locator> {
+    const date = await claimDay(request, day(index));
     await page.setViewportSize(SHORT);
     await startTimeAt(page, date, '18:00');
     await openDay(page, date);
@@ -158,8 +158,11 @@ test.describe('une fenêtre plus haute que la place', () => {
         [1, '14:15'],
         [2, '16:15'],
     ] as const) {
-        test(`tient dans l’écran, son titre et ses boutons visibles, ouverte sur ${time}`, async ({ page }) => {
-            const window = await openShortWindow(page, index, time);
+        test(`tient dans l’écran, son titre et ses boutons visibles, ouverte sur ${time}`, async ({
+            page,
+            request,
+        }) => {
+            const window = await openShortWindow(page, request, index, time);
 
             const shown = await box(window);
             expect(shown.y).toBeGreaterThanOrEqual(0);
@@ -176,8 +179,8 @@ test.describe('une fenêtre plus haute que la place', () => {
         });
     }
 
-    test('la molette fait défiler son contenu, jamais la grille dessous', async ({ page }) => {
-        const window = await openShortWindow(page, 3, '14:15');
+    test('la molette fait défiler son contenu, jamais la grille dessous', async ({ page, request }) => {
+        const window = await openShortWindow(page, request, 3, '14:15');
         const gridScroll = () => slot(page, '14:00').evaluate((option) => option.closest('[role="region"]')?.scrollTop);
         const gridTop = await gridScroll();
         expect(gridTop).toBeGreaterThan(0);
@@ -195,8 +198,8 @@ test.describe('une fenêtre plus haute que la place', () => {
         expect(await gridScroll()).toBe(gridTop);
     });
 
-    test('Tab amène à l’écran le champ caché qu’il atteint', async ({ page }) => {
-        const window = await openShortWindow(page, 4, '14:15');
+    test('Tab amène à l’écran le champ caché qu’il atteint', async ({ page, request }) => {
+        const window = await openShortWindow(page, request, 4, '14:15');
         const comment = window.getByLabel('Commentaire');
         await expect(window.getByLabel('Ticket')).toBeFocused();
 
@@ -220,8 +223,9 @@ test.describe('une fenêtre qui grandit', () => {
     ] as const) {
         test(`garde son bord haut et la case sous la souris, sa case « Récurrence » cochée, en ${String(width)} × ${String(height)} sur ${time}`, async ({
             page,
+            request,
         }) => {
-            const date = claimDay(day(index));
+            const date = await claimDay(request, day(index));
             await page.setViewportSize({ width, height });
             await startTimeAt(page, date, '08:00');
             await openDay(page, date);
@@ -237,30 +241,15 @@ test.describe('une fenêtre qui grandit', () => {
         });
     }
 
-    test('garde son bord haut dans Modifier le ticket, la case cochée sur un bloc bas', async ({ page, request }) => {
-        const date = claimDay(day(9));
-        await writeDay(request, date, [{ start: '19:00', end: '19:15', ticket: 'OPS-12', comment: 'Astreinte' }]);
-        await page.setViewportSize({ width: 1024, height: 600 });
-        await startTimeAt(page, date, '08:00');
-        await openDay(page, date);
-        await lowOnScreen(page, '19:00');
-        await doubleClickSlot(page, '19:00');
-        const window = ticketWindow(page, 'Modifier le ticket');
-        await expectBesideSlot(page, window, 'Modifier le ticket', '19:00');
-
-        await expectGrowsInPlace(page, window, 'Modifier le ticket');
-        await page.keyboard.press('Escape');
-        await expect(window).toBeHidden();
-    });
-
     for (const [index, width, height, time, y] of [
         [10, 1440, 900, '17:00', 240],
         [12, 1280, 800, '16:00', 560],
     ] as const) {
         test(`au-dessus de son créneau, grandit vers le bas : la case reste sous la souris, la flèche disparaît, en ${String(width)} × ${String(height)}`, async ({
             page,
+            request,
         }) => {
-            const date = claimDay(day(index));
+            const date = await claimDay(request, day(index));
             await page.setViewportSize({ width, height });
             await startTimeAt(page, date, '08:00');
             await openDay(page, date);
@@ -308,7 +297,7 @@ test.describe('une fenêtre qui grandit', () => {
         page,
         request,
     }) => {
-        const date = claimDay(day(13));
+        const date = day(13);
         const range = { start: '17:15', end: '17:30', ticket: 'SHOP-519' };
         await writeDay(request, date, []);
         // Une fin passée, comme toute récurrence des parcours : rien ne se pose sur un jour à venir du poste.
@@ -351,8 +340,9 @@ test.describe('une fenêtre qui grandit', () => {
     ] as const) {
         test(`au milieu de l’écran, descend jusqu’au bas de l’écran sans bouger quand elle grandit encore, en ${String(width)} × ${String(height)}`, async ({
             page,
+            request,
         }) => {
-            const date = claimDay(day(index));
+            const date = await claimDay(request, day(index));
             await page.setViewportSize({ width, height });
             await startTimeAt(page, date, '08:00');
             await openDay(page, date);
@@ -386,7 +376,7 @@ test.describe('une fenêtre qui grandit', () => {
             page,
             request,
         }) => {
-            const date = claimDay(day(index + 4));
+            const date = day(index + 4);
             const range = { start: '13:00', end: '13:15', ticket: 'OPS-21', comment: 'Point' };
             await writeDay(request, date, []);
             // Une fin passée, comme toute récurrence des parcours : rien ne se pose sur un jour à venir du poste.
@@ -418,8 +408,8 @@ test.describe('une fenêtre qui grandit', () => {
         });
     }
 
-    test('se replace quand on réduit le navigateur, la fenêtre ouverte', async ({ page }) => {
-        const date = claimDay(day(11));
+    test('se replace quand on réduit le navigateur, la fenêtre ouverte', async ({ page, request }) => {
+        const date = await claimDay(request, day(11));
         await page.setViewportSize({ width: 1440, height: 900 });
         await startTimeAt(page, date, '08:00');
         await openDay(page, date);
@@ -446,6 +436,7 @@ test.describe('une fenêtre qui grandit', () => {
 test.describe('le rythme au clavier, sous le refus d’un créneau pris', () => {
     test('la carte qui a le curseur reste à l’écran, de Tab aux flèches, la fenêtre plus haute que la place', async ({
         page,
+        request,
     }) => {
         // Une autre récurrence prend le créneau chaque semaine, ce jour de la semaine : chaque
         // carte du rythme est refusée, et le groupe désigne le refus, loin sous lui. Servie avec
@@ -465,7 +456,7 @@ test.describe('le rythme au clavier, sous le refus d’un créneau pris', () => 
                 slot: { kind: 'work', ticket: 'OPS-12', comment: 'Point hebdo' },
             },
         });
-        const window = await openShortWindow(page, 23, '14:15');
+        const window = await openShortWindow(page, request, 23, '14:15');
         await recurrenceBox(window).click();
         const alert = window.getByRole('alert');
         await expect(alert).toContainText('ce créneau est déjà pris par la récurrence « Point hebdo ».');
@@ -501,7 +492,7 @@ test.describe('un refus dans une fenêtre qui défile', () => {
         page,
         request,
     }) => {
-        const date = claimDay(day(22));
+        const date = day(22);
         await writeDay(request, date, [{ start: '14:00', end: '15:00', ticket: 'SHOP-482', comment: 'Mapping' }]);
         await page.setViewportSize(SHORT);
         await startTimeAt(page, date, '18:00');
@@ -540,7 +531,7 @@ test.describe('un refus dans une fenêtre qui défile', () => {
             page,
             request,
         }) => {
-            const date = claimDay(day(index));
+            const date = day(index);
             await writeDay(request, date, [{ start: '18:00', end: '19:00', ticket: 'SHOP-482', comment: 'Mapping' }]);
             await page.setViewportSize({ width, height });
             await startTimeAt(page, date, '08:00');

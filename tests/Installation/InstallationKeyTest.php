@@ -32,6 +32,9 @@ final class InstallationKeyTest extends KernelTestCase
         if (is_dir($this->directory)) {
             rmdir($this->directory);
         }
+        if (is_file($this->directory.'-depart')) {
+            unlink($this->directory.'-depart');
+        }
         parent::tearDown();
     }
 
@@ -46,6 +49,54 @@ final class InstallationKeyTest extends KernelTestCase
         self::assertSame(0o700, fileperms($this->directory) & 0o777);
         self::assertSame(SODIUM_CRYPTO_KDF_KEYBYTES, filesize($path));
         self::assertSame([$path], glob($this->directory.'/{,.}*.key*', \GLOB_BRACE), 'Le brouillon de la clé ne reste pas à côté.');
+    }
+
+    /**
+     * Au premier chargement d'une installation neuve, plusieurs requêtes demandent la clé
+     * en même temps : aucune ne doit échouer parce qu'une autre a créé le dossier ou la
+     * clé un instant avant elle.
+     */
+    public function testDesRequetesQuiCreentLaCleEnMemeTempsLaPartagentSansErreur(): void
+    {
+        // Given : huit processus prêts à créer la clé d'une installation neuve, au même signal
+        $path = $this->directory.'/installation.key';
+        $signal = $this->directory.'-depart';
+        $script = <<<'PHP'
+            require $argv[1];
+            // Comme Symfony en développement : un avertissement fait échouer la requête,
+            // sauf s'il est masqué par « @ ».
+            set_error_handler(static function (int $level, string $message): bool {
+                if (0 === (error_reporting() & $level)) {
+                    return false;
+                }
+                fwrite(STDERR, $message);
+                exit(1);
+            });
+            echo "prêt\n";
+            while (!file_exists($argv[2])) {
+            }
+            echo bin2hex(new App\Installation\InstallationKey($argv[3])->derive(App\Installation\InstallationKey::JIRA_TOKEN));
+            PHP;
+        $runs = [];
+        for ($i = 0; $i < 8; ++$i) {
+            $process = proc_open([\PHP_BINARY, '-r', $script, \dirname(__DIR__, 2).'/vendor/autoload.php', $signal, $path], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            self::assertIsResource($process);
+            self::assertSame("prêt\n", fgets($pipes[1]));
+            $runs[] = [$process, $pipes];
+        }
+
+        // When : le signal part
+        touch($signal);
+
+        // Then : chacun la lit sans erreur, et tous lisent la même
+        $keys = [];
+        foreach ($runs as [$process, $pipes]) {
+            $keys[] = stream_get_contents($pipes[1]);
+            $error = (string) stream_get_contents($pipes[2]);
+            self::assertSame(0, proc_close($process), $error);
+        }
+        self::assertCount(1, array_unique($keys));
+        self::assertSame(bin2hex(new InstallationKey($path)->derive(InstallationKey::JIRA_TOKEN)), $keys[0]);
     }
 
     public function testLaCleResteLaMemeDUnUsageAUnAutre(): void

@@ -12,13 +12,19 @@ use App\Entity\DaySend;
 use App\Entity\EmptyDayWatch;
 use App\Entity\Favorite;
 use App\Entity\JiraConnection;
-use App\Entity\Settings;
+use App\Entity\Slot;
 use App\Entity\Ticket;
 use App\Entity\V1Import;
 use App\Jira\JiraAccount;
 use App\Jira\JiraAddress;
 use App\Jira\JiraClient;
 use App\Jira\TokenCipher;
+use App\Repository\DayRepository;
+use App\Repository\EmptyDayWatchRepository;
+use App\Repository\FavoriteRepository;
+use App\Repository\JiraConnectionRepository;
+use App\Repository\SettingsRepository;
+use App\Repository\V1ImportRepository;
 use App\Sending\Worklog;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
@@ -47,6 +53,12 @@ final readonly class V1Importer
 
     public function __construct(
         private EntityManagerInterface $entityManager,
+        private V1ImportRepository $imports,
+        private EmptyDayWatchRepository $watches,
+        private DayRepository $days,
+        private FavoriteRepository $favorites,
+        private JiraConnectionRepository $connections,
+        private SettingsRepository $settings,
         private TokenCipher $cipher,
         private JiraClient $jira,
         private UserCalendar $calendar,
@@ -65,7 +77,7 @@ final readonly class V1Importer
             return V1ImportResult::NoV1Base;
         }
 
-        $done = $this->entityManager->getRepository(V1Import::class)->findOneBy([]);
+        $done = $this->imports->current();
         if (null !== $done) {
             clearstatcache(true, $this->path);
 
@@ -75,8 +87,8 @@ final readonly class V1Importer
 
         // Le point de départ des jours vides n'est pas une donnée : la migration le pose
         // avant toute reprise.
-        foreach ([Day::class, Favorite::class, JiraConnection::class, Settings::class] as $entity) {
-            if ($this->count($entity) > 0) {
+        foreach ([$this->days, $this->favorites, $this->connections, $this->settings] as $repository) {
+            if ($repository->count() > 0) {
                 return V1ImportResult::V2InUse;
             }
         }
@@ -114,21 +126,13 @@ final readonly class V1Importer
      */
     private function watchEmptyDaysFrom(\DateTimeImmutable $importedAt): void
     {
-        $watch = $this->entityManager->getRepository(EmptyDayWatch::class)->findOneBy([]);
+        $watch = $this->watches->findOneBy([]);
 
         if (null === $watch) {
             $this->entityManager->persist(new EmptyDayWatch($importedAt));
         } else {
             $watch->notBefore($importedAt);
         }
-    }
-
-    /**
-     * @param class-string $entity
-     */
-    private function count(string $entity): int
-    {
-        return $this->entityManager->getRepository($entity)->count();
     }
 
     /**
@@ -278,7 +282,7 @@ final readonly class V1Importer
 
         $ticket = EntryText::ticket($entry->ticket);
 
-        return 'work' === $entry->type && self::isTicket($ticket) ? SlotContent::work($ticket, self::line($entry->comment, 500)) : null;
+        return 'work' === $entry->type && self::isTicket($ticket) ? SlotContent::work($ticket, self::line($entry->comment, Slot::COMMENT_MAX)) : null;
     }
 
     /**
@@ -289,10 +293,10 @@ final readonly class V1Importer
         return null !== $ticket && \strlen($ticket) <= EntryText::TICKET_MAX && 1 === preg_match(EntryText::TICKET_PATTERN, $ticket);
     }
 
-    /** Un texte d'une ligne, comme l'écran l'exige : un saut de ligne de la v1 devient une espace, rien ne se perd. */
+    /** Un texte d'une ligne, comme l'écran l'exige, à la longueur de sa colonne. */
     private static function line(?string $text, int $max): ?string
     {
-        $line = EntryText::line(null === $text ? null : preg_replace('/[\p{Cc}\p{Zl}\p{Zp}]+/u', ' ', $text) ?? $text);
+        $line = EntryText::oneLine($text);
 
         return null === $line ? null : mb_substr($line, 0, $max);
     }

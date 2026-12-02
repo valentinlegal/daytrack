@@ -29,6 +29,16 @@ export function firstRefusal(violations: readonly Violation[]): string {
     return violations[0]?.message ?? UNSAVED;
 }
 
+/** Le motif vise ce champ : il le nomme seul, ou au bout d'un chemin (« content.ticket »). */
+export function aims(violation: Violation, field: string): boolean {
+    return violation.field === field || violation.field.endsWith(`.${field}`);
+}
+
+/** Le refus sous un champ : le premier motif qui le vise. */
+export function refusalOf(violations: readonly Violation[], field: string): string | null {
+    return violations.find((violation) => aims(violation, field))?.message ?? null;
+}
+
 /** Les méthodes de l'API : GET lit sans rien écrire, les autres écrivent. */
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -36,9 +46,9 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
  * Comment lire la réponse, statut par statut. Le lecteur reçoit le corps JSON (null pour
  * un 204, qui n'en a pas), et lève sur un corps qui n'a pas la forme attendue.
  */
-export type Readers<T> = Readonly<Partial<Record<number, (body: unknown) => T>>>;
+type Readers<T> = Readonly<Partial<Record<number, (body: unknown) => T>>>;
 
-export interface Sent {
+interface Sent {
     /** Le corps, envoyé en JSON. */
     readonly body?: unknown;
     /**
@@ -50,7 +60,7 @@ export interface Sent {
     readonly keepalive?: boolean;
 }
 
-export interface ServerApi {
+interface ServerApi {
     /**
      * Envoie la requête et lit sa réponse par le lecteur de son statut. Un statut sans
      * lecteur, une panne du réseau, un corps illisible ou de travers lèvent : l'appelant

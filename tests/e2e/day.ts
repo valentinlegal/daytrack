@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { type APIRequestContext, type Page, test, type TestInfo } from '@playwright/test';
@@ -10,9 +10,10 @@ import { type APIRequestContext, type Page, test, type TestInfo } from '@playwri
  *
  * Les parcours écrivent dans la base de l'application qu'ils visitent — celle du
  * développement sur le poste. Ils prennent donc des jours passés, que personne ne saisit
- * à la main, un jour par parcours pour ne jamais se gêner en parallèle (claimDay), et ces
- * jours se vident quand le parcours s'arrête, qu'il réussisse ou non (fixtures.ts). Deux
- * parcours qui prendraient le même jour échouent tout de suite, au lieu de se gêner de
+ * à la main — ou à venir, pour les récurrences —, vierges, un jour par parcours pour ne
+ * jamais se gêner en parallèle (claimDay), et ces jours se vident quand le parcours
+ * s'arrête, qu'il réussisse ou non (fixtures.ts).
+ * Deux parcours qui prendraient le même jour échouent tout de suite, au lieu de se gêner de
  * temps en temps.
  */
 
@@ -44,36 +45,59 @@ const inOrder = new Map<string, boolean>();
 
 /**
  * Prend ce jour pour le parcours en cours : il se vide quand le parcours s'arrête
- * (fixtures.ts) — ou, pris dans un beforeAll, dans l'afterAll du fichier. Le jour
- * s'inscrit au nom de son parcours dans le dossier des réservations (global-setup.ts),
- * pour tout le lancement : deux parcours qui peuvent tourner en même temps ne prennent
- * jamais le même jour, même s'ils ne se croisent qu'une fois sur cent. Chacun pose sa
- * propre marque et relit ensuite le dossier : de deux parcours qui arrivent ensemble, le
+ * (fixtures.ts) — ou, pris dans un beforeAll, dans l'afterAll du fichier.
+ *
+ * Le ménage efface tout ce que le jour porte : il ne se prend donc que vierge, ni saisie ni
+ * fois prévue d'une récurrence, ni congé, ni objectif choisi, ni envoi. Sinon le parcours
+ * s'arrête avant d'y écrire, et dit pourquoi : ce jour a une vie hors des parcours, dans la
+ * base de développement, ou garde le reste d'un parcours interrompu. Déjà pris pendant ce
+ * lancement, il ne se revérifie pas : ce qu'il porte vient de son parcours, ou d'un autre,
+ * et la réservation refuse alors ce jour pris deux fois.
+ */
+export async function claimDay(request: APIRequestContext, date: string): Promise<string> {
+    if (unclaimed(date)) {
+        const found = signsOfUse(await shownDay(request, date));
+        if (found.length > 0) {
+            throw new Error(
+                `Le ${date} n'est pas vierge : ${found.join(', ')}. Ce parcours viderait ce jour en partant : il s'arrête sans y toucher. S'il porte des saisies à garder, ne le videz pas : jouez ce parcours sur une base neuve, dans des conteneurs jetables.`,
+            );
+        }
+    }
+
+    return reserveDay(date);
+}
+
+/** Aucun parcours n'a encore pris ce jour pendant ce lancement. */
+function unclaimed(date: string): boolean {
+    return !readdirSync(claimsFolder()).some((claim) => claim.startsWith(`${date} `));
+}
+
+/** Le parcours en cours a déjà pris ce jour, lui ou un autre du même fichier qui partage les siens. */
+export function holds(date: string): boolean {
+    return existsSync(join(claimsFolder(), `${date} ${keyOf(holderOf(test.info()))}`));
+}
+
+/**
+ * Inscrit ce jour au nom du parcours en cours, sans le vérifier : claimDay l'a fait, ou la
+ * page écrit un jour déjà pris (fixtures.ts). Il s'inscrit dans le dossier des réservations
+ * (global-setup.ts), pour tout le lancement : deux parcours qui peuvent tourner en même temps
+ * ne prennent jamais le même jour, même s'ils ne se croisent qu'une fois sur cent. Chacun pose
+ * sa propre marque et relit ensuite le dossier : de deux parcours qui arrivent ensemble, le
  * second voit forcément le premier.
  *
  * Seuls ceux d'un fichier qui les passe l'un après l'autre partagent leurs jours.
  */
-export function claimDay(date: string): string {
-    const claims = process.env.E2E_DAY_CLAIMS;
-    if (claims === undefined) {
-        throw new Error('La préparation des parcours (global-setup.ts) n’a pas tourné.');
-    }
+export function reserveDay(date: string): string {
+    const claims = claimsFolder();
     const info = test.info();
-    // Un parcours par son titre, pas par son identifiant : repris après un échec, ou rejoué
-    // en série (--repeat-each, --workers=1), il garde son jour. Rejouées en parallèle, ses
-    // répétitions prendraient le même jour en même temps : elles se refusent.
-    const repeated = info.repeatEachIndex > 0 && info.config.workers > 1;
-    const holder = runsInOrder(info)
-        ? basename(info.file)
-        : `${info.titlePath.join(' › ')}${repeated ? ` (répétition ${String(info.repeatEachIndex + 1)})` : ''}`;
-    const key = createHash('sha1').update(holder).digest('hex');
-    writeFileSync(join(claims, `${date} ${key}`), holder);
+    const holder = holderOf(info);
+    writeFileSync(join(claims, `${date} ${keyOf(holder)}`), holder);
     const holders = readdirSync(claims)
         .filter((claim) => claim.startsWith(`${date} `))
         .map((claim) => readFileSync(join(claims, claim), 'utf8'))
         .sort();
     if (holders.length > 1) {
-        const again = repeated ? ' Rejouez ses répétitions l’une après l’autre : --workers=1.' : '';
+        const again = repeatedInParallel(info) ? ' Rejouez ses répétitions l’une après l’autre : --workers=1.' : '';
         throw new Error(`Le ${date} est pris par plusieurs parcours : ${holders.join(' ; ')}.${again}`);
     }
     const ofFile = shared.get(info.file) ?? new Set<string>();
@@ -108,6 +132,102 @@ export function stopCollecting(): void {
     taken = null;
 }
 
+function claimsFolder(): string {
+    const claims = process.env.E2E_DAY_CLAIMS;
+    if (claims === undefined) {
+        throw new Error('La préparation des parcours (global-setup.ts) n’a pas tourné.');
+    }
+
+    return claims;
+}
+
+/**
+ * Un parcours par son titre, pas par son identifiant : repris après un échec, ou rejoué en
+ * série (--repeat-each, --workers=1), il garde son jour. Rejouées en parallèle, ses
+ * répétitions prendraient le même jour en même temps : elles se refusent.
+ */
+function holderOf(info: TestInfo): string {
+    if (runsInOrder(info)) {
+        return basename(info.file);
+    }
+
+    return `${info.titlePath.join(' › ')}${repeatedInParallel(info) ? ` (répétition ${String(info.repeatEachIndex + 1)})` : ''}`;
+}
+
+function repeatedInParallel(info: TestInfo): boolean {
+    return info.repeatEachIndex > 0 && info.config.workers > 1;
+}
+
+function keyOf(holder: string): string {
+    return createHash('sha1').update(holder).digest('hex');
+}
+
+/** Une récurrence telle que la journée la rend. */
+export interface ShownRecurrence {
+    readonly start: string;
+    readonly end: string;
+    readonly kind: string;
+    readonly weekdays: number[];
+    readonly everyWeeks: number;
+    readonly monthWeek: number | null;
+    readonly monthDay: number | null;
+    readonly firstDay: string;
+    readonly until: string | null;
+    readonly slot: { readonly kind: string; readonly ticket: string | null; readonly comment: string | null };
+}
+
+/** La journée telle que l'API la rend. */
+export interface ShownDay {
+    readonly version: number;
+    readonly working: boolean;
+    readonly objective: number;
+    readonly habitualObjective: number;
+    readonly declaredOff: boolean;
+    readonly blocks: readonly {
+        start: string;
+        end: string;
+        kind: string;
+        ticket: string | null;
+        comment: string | null;
+        recurrence: string | null;
+    }[];
+    readonly recurrences: Record<string, ShownRecurrence>;
+    readonly ongoing: Record<string, ShownRecurrence>;
+    readonly send: { readonly state: string; readonly sentAt: unknown; readonly attemptedAt: unknown };
+}
+
+/** La journée telle que l'API la rend ; une réponse en erreur arrête le parcours, et dit pourquoi. */
+export async function shownDay(request: APIRequestContext, date: string): Promise<ShownDay> {
+    const response = await request.get(`/api/days/${date}`);
+    if (!response.ok()) {
+        throw new Error(`L'API ne rend pas le ${date} : ${String(response.status())} ${await response.text()}`);
+    }
+
+    return (await response.json()) as ShownDay;
+}
+
+/**
+ * Ce que le jour porte et que le ménage effacerait. Un jour à venir montre en blocs les fois
+ * prévues de ses récurrences. Un objectif choisi égal à l'habituel ne se distingue pas de lui.
+ */
+function signsOfUse(day: ShownDay): string[] {
+    const found = day.blocks.map((block) => `${block.start}–${block.end} ${block.ticket ?? 'pause'}`);
+    if (day.declaredOff) {
+        found.push('un congé');
+    } else if (day.working && day.objective !== day.habitualObjective) {
+        found.push(
+            `un objectif de ${String(Math.floor(day.objective / 60))}h${String(day.objective % 60).padStart(2, '0')}`,
+        );
+    }
+    // Des saisies jamais envoyées sont « unsent » : déjà dites. Sans saisie, c'est un envoi interrompu.
+    const unsentEntries = day.send.state === 'unsent' && day.blocks.length > 0;
+    if ((day.send.state !== 'nothing' && !unsentEntries) || day.send.sentAt !== null || day.send.attemptedAt !== null) {
+        found.push(`un envoi sur Jira (${day.send.state})`);
+    }
+
+    return found;
+}
+
 /**
  * Un fichier passe ses parcours l'un après l'autre quand rien ne les fait tourner ensemble,
  * ou qu'il le demande lui-même, en tête de fichier.
@@ -135,7 +255,7 @@ export async function writeDay(
     entries: readonly Entry[],
     objective = HABITUAL_OBJECTIVE,
 ): Promise<void> {
-    claimDay(date);
+    await claimDay(request, date);
     const changes = [...gaps(entries), ...entries.map(change)];
     const slots = await request.patch(`/api/days/${date}/slots`, {
         headers: SAME_ORIGIN,

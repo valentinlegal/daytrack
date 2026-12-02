@@ -1,19 +1,20 @@
 import type { Page } from '@playwright/test';
 
-import { expect, expectAccessible, expectScreen, test, THEMES, VIEWPORTS } from './fixtures';
+import { expect, expectAccessible, expectScreen, test, THEMES, viewportsOf } from './fixtures';
 import { serveSampleConnection } from './jira';
 import { pinFooter, SAMPLE_SETTINGS } from './settings';
 
 /**
  * Les écrans des réglages : la page entière — `reglages` —, la grille des teintes ouverte
  * sur « Support client » — `reglages-couleur` — et la page défilée, sa barre restée en
- * haut — `reglages-defile` —, et la section Jira modifiée qu'on quitte —
- * `reglages-jira-modifiee`. Chacun a sa capture de référence aux trois largeurs et dans
- * les deux thèmes, et son contrôle d'accessibilité. Le compte et les réglages
- * d'exemple sont servis à la page.
+ * haut — `reglages-defile` —, la section Jira modifiée qu'on quitte —
+ * `reglages-jira-modifiee` —, et Ctrl/⌘+S sans rien à enregistrer — `reglages-enregistre`.
+ * Chacun a sa capture de référence à 1440 × 900 dans les deux thèmes, `reglages` aussi à
+ * 1024 × 720, où sa barre se resserre, et son contrôle d'accessibilité. Le compte et les
+ * réglages d'exemple sont servis à la page.
  */
-const SCREENS: { name: string; reach: (page: Page) => Promise<void> }[] = [
-    { name: 'reglages', reach: () => Promise.resolve() },
+const SCREENS: { name: string; reach: (page: Page) => Promise<void>; reflows?: 1280 }[] = [
+    { name: 'reglages', reflows: 1280, reach: () => Promise.resolve() },
     {
         name: 'reglages-couleur',
         reach: async (page) => {
@@ -28,6 +29,15 @@ const SCREENS: { name: string; reach: (page: Page) => Promise<void> }[] = [
             await page.keyboard.type('nouveau-jeton');
             await page.keyboard.press('Escape');
             await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeFocused();
+        },
+    },
+    {
+        name: 'reglages-enregistre',
+        reach: async (page) => {
+            await page.keyboard.press('ControlOrMeta+s');
+            await expect(
+                page.getByRole('status').filter({ hasText: 'Toutes les modifications sont enregistrées.' }),
+            ).toBeVisible();
         },
     },
     {
@@ -58,7 +68,7 @@ test.describe('reglages-type-long', () => {
         },
     });
 
-    for (const viewport of VIEWPORTS) {
+    for (const [, viewport] of viewportsOf()) {
         for (const { scheme, name } of THEMES) {
             test(`reglages-type-long, ${String(viewport.width)} × ${String(viewport.height)}, ${name}`, async ({
                 page,
@@ -83,7 +93,7 @@ test.describe('reglages-type-long', () => {
 test.describe('les écrans des réglages', () => {
     for (const screen of SCREENS) {
         test.describe(screen.name, () => {
-            for (const viewport of VIEWPORTS) {
+            for (const [, viewport] of viewportsOf(screen.reflows)) {
                 for (const { scheme, name } of THEMES) {
                     test(`${screen.name}, ${String(viewport.width)} × ${String(viewport.height)}, ${name}`, async ({
                         page,

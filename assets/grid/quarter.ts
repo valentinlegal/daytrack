@@ -78,6 +78,19 @@ export function between(start: number, end: number): number[] {
     return quarters;
 }
 
+/**
+ * La plage [start, end[ de quarts d'heure rangés dans l'ordre, s'ils se suivent d'un seul
+ * tenant ; null s'il y a un trou, ou rien.
+ */
+export function span(quarters: readonly number[]): { readonly start: number; readonly end: number } | null {
+    const first = quarters[0];
+    const last = quarters.at(-1);
+
+    return first !== undefined && last !== undefined && last - first === (quarters.length - 1) * MINUTES
+        ? { start: first, end: last + MINUTES }
+        : null;
+}
+
 /** Tous les quarts d'heure de la grille, de 07:00 à 19:45. */
 export function all(): number[] {
     return between(FIRST, DAY_END);

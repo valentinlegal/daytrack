@@ -67,27 +67,32 @@ final readonly class JiraLink
     /**
      * Teste une connexion sans rien garder. Sans jeton, c'est celui qui est enregistré
      * qui se teste : on change l'adresse sans recoller le jeton.
+     *
+     * @throws JiraConnectionRefused
      */
-    public function test(JiraAddress $address, string $email, #[\SensitiveParameter] ?string $token): JiraConnected|JiraFailure|JiraLinkRefusal
+    public function test(JiraAddress $address, string $email, #[\SensitiveParameter] ?string $token): JiraConnected
     {
+        // Aucun jeton tapé, pour le compte enregistré : c'est le jeton enregistré que Jira juge.
+        $savedToken = null === $token && $email === $this->current()?->email;
         $token ??= $this->storedTokenFor($address);
+        $connected = $this->jira->connect($address, $email, $token);
 
-        return $token instanceof JiraLinkRefusal ? $token : $this->jira->connect($address, $email, $token);
+        return $connected instanceof JiraConnected ? $connected : throw JiraConnectionRefused::by($connected, $savedToken);
     }
 
-    /** Teste, puis garde si la connexion marche. */
-    public function link(JiraAddress $address, string $email, #[\SensitiveParameter] ?string $token): JiraConnected|JiraFailure|JiraLinkRefusal
+    /**
+     * Teste, puis garde si la connexion marche.
+     *
+     * @throws JiraConnectionRefused
+     */
+    public function link(JiraAddress $address, string $email, #[\SensitiveParameter] ?string $token): JiraConnected
     {
+        $savedToken = null === $token && $email === $this->current()?->email;
         $token ??= $this->storedTokenFor($address);
-
-        if ($token instanceof JiraLinkRefusal) {
-            return $token;
-        }
-
         $connected = $this->jira->connect($address, $email, $token);
 
         if (!$connected instanceof JiraConnected) {
-            return $connected;
+            throw JiraConnectionRefused::by($connected, $savedToken);
         }
 
         $encrypted = $this->cipher->encrypt($token);
@@ -204,22 +209,24 @@ final readonly class JiraLink
     /**
      * Le jeton enregistré, pour tester une nouvelle adresse : il ne suit que vers un
      * site d'Atlassian, ou vers celui qu'il servait déjà.
+     *
+     * @throws JiraConnectionRefused
      */
-    private function storedTokenFor(JiraAddress $address): string|JiraLinkRefusal
+    private function storedTokenFor(JiraAddress $address): string
     {
         $connection = $this->current();
 
         if (null === $connection) {
-            return JiraLinkRefusal::TokenMissing;
+            throw JiraConnectionRefused::tokenMissing();
         }
 
         $host = (string) parse_url($address->site, \PHP_URL_HOST);
 
         if ($address->site !== $connection->site && 1 !== preg_match(self::ATLASSIAN_HOSTS, $host)) {
-            return JiraLinkRefusal::TokenStaysHome;
+            throw JiraConnectionRefused::tokenStaysHome();
         }
 
-        return $this->cipher->decrypt($connection->encryptedToken) ?? JiraLinkRefusal::TokenMissing;
+        return $this->cipher->decrypt($connection->encryptedToken) ?? throw JiraConnectionRefused::tokenMissing();
     }
 
     /**

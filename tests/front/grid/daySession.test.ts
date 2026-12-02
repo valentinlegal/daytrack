@@ -266,6 +266,8 @@ describe('DaySession', () => {
 
         const outcome = session.apply(fill([nine], PAUSE));
         const queued = session.apply(fill([quarterPast], PAUSE));
+        // Le retour sur la page relit la journée, puis on change de jour avant sa réponse.
+        const reread = session.refresh();
         await sent();
         const before = notified;
         session.close();
@@ -274,7 +276,10 @@ describe('DaySession', () => {
         release();
         await sent();
         release();
+        await sent();
+        release();
 
+        await reread;
         await expect(outcome).resolves.toMatchObject({ kind: 'saved' });
         await expect(queued).resolves.toMatchObject({ kind: 'saved' });
         expect(notified).toBe(before);
@@ -468,31 +473,41 @@ describe('DaySession', () => {
         expect(server.read(TODAY).grid.at(nine)).toBeNull();
     });
 
-    it('colle à son tour dans la file, et dit ce qu’il a collé', async () => {
+    it('colle à son tour dans la file, et ce qui a été collé suit la sélection', async () => {
         const server = new FakeDayServer();
         const session = open(server);
         await session.apply(fill([nine, quarterPast], work('SHOP-482')));
         void session.copy(extendTo(selectQuarter(nine), quarterPast));
+        const fourteen = selectQuarter(minutes('14:00'));
+        const last = selectQuarter(Quarter.LAST);
 
-        await expect(session.paste(selectQuarter(minutes('14:00')))).resolves.toMatchObject({
-            outcome: { kind: 'saved' },
-            pasted: [minutes('14:00'), minutes('14:15')],
-        });
-        await expect(session.paste(selectQuarter(Quarter.LAST))).resolves.toEqual({
-            outcome: { kind: 'overflow' },
-            pasted: [],
-        });
+        await expect(session.paste(fourteen)).resolves.toMatchObject({ kind: 'saved' });
+        await expect(session.paste(last)).resolves.toEqual({ kind: 'overflow' });
+        expect(session.settledSelection(fourteen).quarters).toEqual([minutes('14:00'), minutes('14:15')]);
+        expect(session.settledSelection(last)).toBe(last);
         expect(server.writes).toHaveLength(2);
+    });
+
+    it('copie, derrière un collage, ce qui a été collé', async () => {
+        const server = new FakeDayServer();
+        const session = open(server);
+        await session.apply(fill([nine, quarterPast], work('SHOP-482')));
+        const copied = await session.copy(extendTo(selectQuarter(nine), quarterPast));
+        const fourteen = selectQuarter(minutes('14:00'));
+
+        void session.paste(fourteen);
+
+        await expect(session.copy(fourteen)).resolves.toEqual(copied);
     });
 
     it('ne colle rien sans presse-papier, et colle un favori sur toute la sélection', async () => {
         const server = new FakeDayServer();
         const session = open(server);
 
-        await expect(session.paste(selectQuarter(nine))).resolves.toEqual({ outcome: { kind: 'nothing' }, pasted: [] });
+        await expect(session.paste(selectQuarter(nine))).resolves.toEqual({ kind: 'nothing' });
         void session.copyContent(work('OPS-7'));
         await expect(session.paste(extendTo(selectQuarter(nine), quarterPast))).resolves.toMatchObject({
-            outcome: { kind: 'saved' },
+            kind: 'saved',
         });
         expect(rangesOf(server.read(TODAY).grid)).toEqual([['09:00', '09:30', 'work', 'OPS-7', null]]);
     });
@@ -682,7 +697,7 @@ describe('DaySession, la journée relue au retour sur la page', () => {
             { kind: 'abandoned' },
             { kind: 'abandoned' },
             { kind: 'abandoned' },
-            { outcome: { kind: 'abandoned' }, pasted: [] },
+            { kind: 'abandoned' },
         ]);
         expect(server.writes.map((request) => request.kind)).toEqual(['changeSlots', 'changeSlots']);
         expect(session.current().day.send.state).toBe('unsent');
@@ -692,11 +707,7 @@ describe('DaySession, la journée relue au retour sur la page', () => {
     const gestures: [string, (session: DaySession) => Promise<unknown>, unknown][] = [
         ['un geste', (session) => session.apply(fill([quarterPast], PAUSE)), { kind: 'stale' }],
         ['la coupe', (session) => session.cut(selectQuarter(nine)), { kind: 'stale' }],
-        [
-            'le collage',
-            (session) => session.paste(selectQuarter(minutes('16:00'))),
-            { outcome: { kind: 'stale' }, pasted: [] },
-        ],
+        ['le collage', (session) => session.paste(selectQuarter(minutes('16:00'))), { kind: 'stale' }],
         ['l’annulation', (session) => session.undo(), { kind: 'stale' }],
         ['le rétablissement', (session) => session.redo(), { kind: 'stale' }],
         ['l’objectif', (session) => session.setObjective(240), { kind: 'stale' }],

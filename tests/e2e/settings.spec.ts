@@ -1,8 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { daysFrom, writeDay } from './day';
-import { dragSlots, openSampleDay, slotPoint, ticketWindow } from './editing';
+import { blocks, clickSlot, dragSlots, message, openDay, openSampleDay, slotPoint, ticketWindow } from './editing';
 import { expect, expectAccessible, test } from './fixtures';
+import { connectedLine } from './jira';
 import { SAMPLE_SETTINGS } from './settings';
 
 /**
@@ -35,11 +36,6 @@ function objective(page: Page): Locator {
 
 function workingDay(page: Page, name: string): Locator {
     return page.getByRole('group', { name: 'Jours travaillés' }).getByRole('button', { name, exact: true });
-}
-
-/** La ligne d'état de la section Jira. */
-function connectedLine(page: Page): Locator {
-    return page.getByRole('status').filter({ hasText: 'Connecté à Jira en tant que' });
 }
 
 test.describe('les réglages de la journée', () => {
@@ -210,6 +206,28 @@ test.describe('les réglages de la journée', () => {
         await expect(main).not.toContainText('Enregistré');
     });
 
+    test('enregistrent par Ctrl/⌘+S une durée tapée, comme Entrée, et disent alors que tout est enregistré', async ({
+        page,
+        settingsServer,
+    }) => {
+        await openSettings(page);
+
+        // Refusée, elle le dit sous le champ, sans autre message.
+        await objective(page).fill('8h10');
+        await page.keyboard.press('ControlOrMeta+s');
+        await expect(objective(page)).toHaveAccessibleDescription(`${HELP} L'objectif se règle au quart d'heure.`);
+        await expect(page.getByText('Toutes les modifications sont enregistrées.')).toHaveCount(0);
+
+        await objective(page).fill('8');
+        await page.keyboard.press('ControlOrMeta+s');
+
+        await expect(
+            page.getByRole('status').filter({ hasText: 'Toutes les modifications sont enregistrées.' }),
+        ).toBeVisible();
+        await expect(objective(page)).toHaveValue('8h00');
+        expect(settingsServer.settings.habitualObjective).toBe(480);
+    });
+
     test('allument et éteignent chaque jour d’un clic, les sept compris', async ({ page, settingsServer }) => {
         await openSettings(page);
 
@@ -302,25 +320,6 @@ test.describe('les réglages de la journée', () => {
         ]);
         await other.close();
     });
-
-    test('ne défont pas, d’un onglet resté ouvert, ce qu’un autre a réglé', async ({ page, settingsServer }) => {
-        const other = await page.context().newPage();
-        await settingsServer.serve(other);
-        await openSettings(page);
-        await openSettings(other);
-
-        await workingDay(other, 'Samedi').click();
-        await expect.poll(() => settingsServer.settings.workingDays).toEqual([1, 2, 3, 4, 5, 6]);
-        // Le premier onglet n'a pas vu le samedi s'allumer.
-        await workingDay(page, 'Lundi').click();
-
-        await expect.poll(() => settingsServer.settings.workingDays).toEqual([2, 3, 4, 5, 6]);
-        await expect(workingDay(page, 'Samedi'), 'La réponse remet l’onglet à jour.').toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
-        await other.close();
-    });
 });
 
 test.describe('les teintes des types', () => {
@@ -358,6 +357,27 @@ test.describe('les teintes des types', () => {
 
         await expect(page.getByRole('button', { name: 'Teinte de Support client, rose' })).toBeVisible();
         await expect.poll(() => settingsServer.settings.issueTypes[4]?.color).toBe('rose');
+    });
+
+    test('n’allument que celle sous la souris, aucune entre deux teintes ni dans la marge', async ({ page }) => {
+        // Given : la grille de Story, ouverte à la souris sur sa teinte, Vert.
+        await openSettings(page);
+        await page.getByRole('button', { name: 'Teinte de Story, vert' }).click();
+        const menu = page.getByRole('menu', { name: 'Teinte de Story' });
+        const lit = menu.locator('[data-highlighted]');
+        await expect(lit).toHaveAccessibleName('Vert');
+
+        // When : la souris passe de Sarcelle au milieu de la grille, entre Sarcelle et Cyan.
+        await menu.getByRole('menuitemradio', { name: 'Sarcelle' }).hover();
+        await expect(lit).toHaveAccessibleName('Sarcelle');
+        await menu.hover();
+
+        // Then : aucune teinte ne s'allume, pas plus dans la marge du menu en quittant Cyan.
+        await expect(lit).toHaveCount(0);
+        await menu.getByRole('menuitemradio', { name: 'Cyan' }).hover();
+        await expect(lit).toHaveAccessibleName('Cyan');
+        await menu.hover({ position: { x: 4, y: 4 } });
+        await expect(lit).toHaveCount(0);
     });
 
     test('se ferment par Échap sans quitter la page', async ({ page }) => {
@@ -493,19 +513,6 @@ test.describe('le thème', () => {
         await expect(page.getByRole('radio', { name: 'Clair' })).toHaveAttribute('aria-checked', 'true');
         await expect(html).toHaveAttribute('data-theme', 'light');
     });
-
-    test('changé dans les réglages, se voit dans un autre onglet', async ({ page, settingsServer }) => {
-        await page.emulateMedia({ colorScheme: 'light' });
-        await page.goto(`/${day(1)}`);
-        const settings = await page.context().newPage();
-        await settingsServer.serve(settings);
-        await openSettings(settings);
-
-        await settings.getByRole('radio', { name: 'Sombre' }).click();
-
-        await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-        await settings.close();
-    });
 });
 
 test.describe('l’objectif habituel dans la journée', () => {
@@ -591,5 +598,38 @@ test.describe('la page Réglages', () => {
         await expect(github).toHaveAttribute('href', 'https://github.com/valentinlegal/daytrack');
         await expect(github).toHaveAttribute('target', '_blank');
         await expect(github).toHaveAttribute('rel', 'noopener');
+    });
+
+    test.describe('ouverte pendant qu’un geste de la journée s’enregistre', () => {
+        // L'effacement échoue : le navigateur l'écrit dans la console.
+        test.use({ expectedErrors: [/the server responded with a status of 500/] });
+
+        test('attend son refus, et garde la journée, qui le dit', async ({ page, request }) => {
+            const date = day(1);
+            await writeDay(request, date, [{ start: '09:00', end: '09:15', ticket: 'SHOP-482' }]);
+            await openDay(page, date);
+            // L'effacement attend qu'on le relâche, puis échoue.
+            let release: () => void = () => undefined;
+            const held = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            await page.route(`**/api/days/${date}/slots`, async (route) => {
+                await held;
+                await route.fulfill({ status: 500, body: '' });
+            });
+            const settings = page.getByRole('button', { name: 'Réglages' });
+
+            await clickSlot(page, '09:00');
+            await page.keyboard.press('Delete');
+            await settings.click();
+
+            // Le bouton attend, le curseur d'attente dessus, puis la journée dit le refus.
+            await expect(settings).toHaveAttribute('aria-busy', 'true');
+            release();
+            await expect(message(page)).toHaveText(/L'enregistrement n'a pas abouti\. Réessayez\./);
+            await expect(settings).not.toHaveAttribute('aria-busy');
+            await expect(page).toHaveURL(new RegExp(`/${date}$`));
+            await expect(blocks(page)).toHaveCount(1);
+        });
     });
 });

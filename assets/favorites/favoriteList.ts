@@ -48,6 +48,7 @@ export class FavoriteList {
     private favorites: readonly Favorite[] | null = null;
     private failed = false;
     private pending = 0;
+    private refused = 0;
     private queue: Promise<unknown> = Promise.resolve();
     private snapshot: FavoritesSnapshot;
 
@@ -66,6 +67,19 @@ export class FavoriteList {
         return () => {
             this.listeners.delete(listener);
         };
+    }
+
+    /** Une fois tout ce qui était en file enregistré, ou refusé. */
+    settled(): Promise<void> {
+        return this.queue.then(() => undefined);
+    }
+
+    /**
+     * Combien de gestes la liste a vu refusés, ou sans réponse du serveur : ce que l'écran
+     * dit. Un retrait déjà fait ailleurs, un doublon déplacé à sa place, n'en sont pas.
+     */
+    refusals(): number {
+        return this.refused;
     }
 
     /** Lit la liste, à son tour dans la file : après les gestes déjà partis. */
@@ -99,7 +113,8 @@ export class FavoriteList {
             const list = this.favorites ?? [];
             const index = list.findIndex((favorite) => favorite.id === id);
             const favorite = list[index];
-            const outcome = await this.send(() => this.api.remove(id));
+            // Déjà retiré dans un autre onglet : la liste relue n'a plus le favori.
+            const outcome = await this.send(() => this.api.remove(id), 'stale');
 
             return {
                 outcome,
@@ -127,13 +142,15 @@ export class FavoriteList {
         return this.enqueue(async () => {
             let favorite = known();
             if (favorite === undefined) {
-                const outcome = await this.send(() => this.api.add(wanted, null, Math.max(index, 0)));
+                const outcome = await this.send(() => this.api.add(wanted, null, Math.max(index, 0)), 'invalid');
                 if (outcome.kind !== 'invalid') {
                     return { outcome, added: outcome.kind === 'saved' ? (known() ?? null) : null };
                 }
                 await this.reload();
                 favorite = known();
                 if (favorite === undefined) {
+                    this.refused += 1;
+
                     return { outcome, added: null };
                 }
             }
@@ -182,14 +199,22 @@ export class FavoriteList {
         });
     }
 
-    private async send(request: () => Promise<FavoritesResult>): Promise<FavoriteOutcome> {
+    /** @param expected un refus que le geste attend, et règle lui-même : il ne compte pas */
+    private async send(
+        request: () => Promise<FavoritesResult>,
+        expected?: 'stale' | 'invalid',
+    ): Promise<FavoriteOutcome> {
         let result: FavoritesResult;
         try {
             result = await request();
         } catch {
+            this.refused += 1;
             await this.reload();
 
             return FAILED;
+        }
+        if (result.status !== 'saved' && result.status !== expected) {
+            this.refused += 1;
         }
         switch (result.status) {
             case 'saved':

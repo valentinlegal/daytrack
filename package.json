@@ -13,13 +13,10 @@
         "last 2 Safari versions"
     ],
     "scripts": {
-        "dev": "encore dev",
         "watch": "encore dev --watch",
         "build": "encore production",
         "lint": "tsc --noEmit && eslint --max-warnings=0 assets tests \"*.{js,ts}\" && stylelint --max-warnings=0 \"assets/**/*.css\" && prettier --check .",
-        "format": "prettier --write . && eslint --fix assets tests \"*.{js,ts}\" && stylelint --fix \"assets/**/*.css\"",
-        "test": "vitest run",
-        "test:e2e": "playwright test"
+        "test": "vitest run"
     },
     "dependencies": {
         "canvas-confetti": "1.9.4",

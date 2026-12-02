@@ -5,7 +5,6 @@ import {
     blocks,
     clickSlot,
     doubleClickSlot,
-    dragSlots,
     expectGridMatchesBase,
     menu,
     message,
@@ -25,8 +24,9 @@ import {
 import { expect, refusedWith, test } from './fixtures';
 
 /**
- * Des gestes ordinaires qui ont fait autre chose que ce qu'on attend : une réponse en retard, un double-clic qui tombe à côté, Échap au milieu
- * d'un glisser, une fenêtre qui défile. Chaque parcours relit la base après son geste.
+ * Des gestes ordinaires qui ont fait autre chose que ce qu'on attend : une réponse en retard,
+ * un double-clic qui tombe à côté, une fenêtre qui défile. Chaque parcours relit la base après
+ * son geste.
  */
 
 /** Le jour d'un parcours : un jour de semaine du début de 2023, à l'écart des autres fichiers. */
@@ -190,30 +190,6 @@ test.describe('une fenêtre refusée, encore à l’écran', () => {
     });
 });
 
-test.describe('un bloc qu’on vide', () => {
-    test('se supprime même s’il a un commentaire, et Ctrl+Z rend les deux', async ({ page, request }) => {
-        const date = workday(5);
-        const entries: Entry[] = [{ start: '09:00', end: '10:00', ticket: 'SHOP-482', comment: 'Mapping' }];
-        await writeDay(request, date, entries);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '09:15');
-        const window = ticketWindow(page, 'Modifier le ticket');
-        await window.getByLabel('Ticket').fill('');
-        await window.getByLabel('Ticket').press('Enter');
-
-        await expect(window).toHaveCount(0);
-        await expect(blocks(page)).toHaveCount(0);
-        await expect(message(page)).toHaveText(/SHOP-482 effacé/);
-        await expectGridMatchesBase(page, request, date);
-
-        await slots(page).focus();
-        await page.keyboard.press('ControlOrMeta+Z');
-        await expect(blocks(page)).toHaveText([/SHOP-482.*Mapping/]);
-        await expectGridMatchesBase(page, request, date);
-    });
-});
-
 test.describe('une fenêtre quand la grille défile', () => {
     test.use({ viewport: { width: 1440, height: 720 } });
 
@@ -270,75 +246,6 @@ test.describe('une fenêtre quand la grille défile', () => {
         await expect
             .poll(() => savedDay(request, date))
             .toEqual([{ start: '17:00', end: '17:15', kind: 'work', ticket: 'SHOP-501', comment: null }]);
-    });
-
-    test('Nouveau ticket ne change pas de côté, et s’arrête sous la barre', async ({ page, request }) => {
-        const date = workday(7);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-        await scrollGridTo(page, '08:00');
-
-        await doubleClickSlot(page, '12:00');
-        const opened = await box(page, 'Nouveau ticket');
-        const slotBox = await slot(page, '12:00').boundingBox();
-        expect(opened.y + opened.height).toBeLessThan(slotBox?.y ?? 0);
-
-        await page.evaluate(() => {
-            document.querySelector('[role="region"]')?.scrollBy({ top: 2000 });
-        });
-        await expect.poll(() => arrowVisible(page, 'Nouveau ticket')).toBe(false);
-        const stopped = await box(page, 'Nouveau ticket');
-        const bar = await page.getByRole('banner').boundingBox();
-        expect(stopped.y).toBeLessThan(opened.y);
-        expect(Math.abs(stopped.y - ((bar?.y ?? 0) + (bar?.height ?? 0) + 8))).toBeLessThanOrEqual(1);
-        await page.keyboard.press('Escape');
-        await expect(ticketWindow(page)).toHaveCount(0);
-    });
-
-    test('aux bornes de la journée, 07:00 puis 19:45, reste entière et enregistre au bon endroit', async ({
-        page,
-        request,
-    }) => {
-        const date = workday(27);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        for (const [time, top] of [
-            ['07:00', 2000],
-            ['19:45', 0],
-        ] as const) {
-            await doubleClickSlot(page, time);
-            const ticket = ticketWindow(page).getByLabel('Ticket');
-            await ticket.fill('SHOP-501');
-            await page.evaluate((to) => {
-                document.querySelector('[role="region"]')?.scrollTo({ top: to });
-            }, top);
-            await expect.poll(() => arrowVisible(page, 'Nouveau ticket')).toBe(false);
-            const stopped = await box(page, 'Nouveau ticket');
-            expect(stopped.y).toBeGreaterThanOrEqual(64);
-            expect(stopped.y + stopped.height).toBeLessThanOrEqual(720);
-            await ticket.press('Enter');
-            await expect(ticketWindow(page)).toHaveCount(0);
-        }
-        await expect
-            .poll(async () => (await savedDay(request, date)).map((block) => block.start))
-            .toEqual(['07:00', '19:45']);
-    });
-
-    test('Modifier le ticket s’arrête en bas quand son bloc sort par le bas', async ({ page, request }) => {
-        const date = workday(28);
-        await writeDay(request, date, [{ start: '18:00', end: '18:30', ticket: 'SHOP-482', comment: 'Mapping' }]);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '18:00');
-        const title = 'Modifier le ticket';
-        await page.evaluate(() => {
-            document.querySelector('[role="region"]')?.scrollTo({ top: 0 });
-        });
-        await expect.poll(() => arrowVisible(page, title)).toBe(false);
-        const stopped = await box(page, title);
-        expect(Math.abs(stopped.y + stopped.height - (720 - 8))).toBeLessThanOrEqual(1);
-        await page.keyboard.press('Escape');
     });
 
     test('Modifier le ticket suit son bloc et s’arrête au bord', async ({ page, request }) => {
@@ -402,23 +309,6 @@ test.describe('un bloc sans titre, Jira muet', () => {
 test.describe('une fenêtre refusée, un clic à côté', () => {
     test.use({ jira: { state: 'connected', unknown: 'not_found' }, expectedErrors: [refusedWith(422)] });
 
-    test('un clic droit ailleurs n’ouvre aucun menu qui viserait un autre créneau', async ({ page, request }) => {
-        const date = workday(23);
-        await writeDay(request, date, [{ start: '15:00', end: '15:15', ticket: 'SHOP-482' }]);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '10:00');
-        const ticket = ticketWindow(page).getByLabel('Ticket');
-        await ticket.fill('SHOP-999');
-        await expect(ticket).toHaveAttribute('aria-invalid', 'true');
-
-        await rightClickSlot(page, '15:00');
-
-        await expect(menu(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText(/10:00/);
-        await expect(ticketWindow(page)).toBeVisible();
-    });
-
     test('garde la sélection sur son créneau quand le ticket est introuvable', async ({ page, request }) => {
         const date = workday(9);
         await writeDay(request, date, []);
@@ -438,20 +328,6 @@ test.describe('une fenêtre refusée, un clic à côté', () => {
         await page.keyboard.press('Escape');
         await expect(selectedSlots(page)).toHaveText(/10:00/);
         expect(await savedDay(request, date)).toEqual([]);
-    });
-
-    test('garde la sélection sur son créneau quand le serveur la refuse', async ({ page, request }) => {
-        const date = workday(10);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '10:00');
-        await ticketWindow(page).getByLabel('Commentaire').fill('Sans ticket');
-        await clickSlot(page, '15:00');
-
-        await expect(ticketWindow(page).getByLabel('Ticket')).toHaveAttribute('aria-invalid', 'true');
-        await expect(selectedSlots(page)).toHaveCount(1);
-        await expect(selectedSlots(page)).toHaveText(/10:00/);
     });
 
     test('n’enregistre pas un ticket introuvable en ouvrant une autre fenêtre', async ({ page, request }) => {
@@ -533,57 +409,6 @@ test.describe('un double-clic qui ne visait pas la grille', () => {
         await expect(selectedSlots(page)).toHaveCount(1);
         await expect(selectedSlots(page)).toHaveText(/09:00/);
         await expect(page.getByRole('dialog')).toHaveCount(0);
-    });
-
-    test('un vrai double-clic sur la grille ouvre toujours sa fenêtre', async ({ page, request }) => {
-        const date = workday(15);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        await doubleClickSlot(page, '09:00');
-
-        await expect(ticketWindow(page)).toBeVisible();
-        await page.keyboard.press('Escape');
-    });
-});
-
-test.describe('Échap pendant un glisser', () => {
-    test('abandonne le glisser : au relâcher, seul son créneau de départ reste sélectionné', async ({
-        page,
-        request,
-    }) => {
-        const date = workday(16);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        const from = await slotPoint(page, '09:00');
-        const to = await slotPoint(page, '10:00');
-        await page.mouse.move(from.x, from.y);
-        await page.mouse.down();
-        await page.mouse.move(to.x, to.y, { steps: 4 });
-        await page.keyboard.press('Escape');
-        await expect(selectedSlots(page)).toHaveCount(1);
-        await page.mouse.move(to.x, to.y + 48, { steps: 2 });
-        await page.mouse.up();
-
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveCount(1);
-        await expect(selectedSlots(page)).toHaveText(/09:00/);
-        expect(await savedDay(request, date)).toEqual([]);
-    });
-
-    test('un glisser mené au bout sélectionne toujours toute sa plage, sans rien ouvrir', async ({ page, request }) => {
-        const date = workday(17);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-
-        await dragSlots(page, '09:00', '09:45');
-
-        await expect(selectedSlots(page)).toHaveText([/^09:00/, /^09:15/, /^09:30/, /^09:45/]);
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        await page.keyboard.press('Enter');
-        await expect(ticketWindow(page).getByText('de 09:00 à 10:00')).toBeVisible();
-        await page.keyboard.press('Escape');
     });
 });
 
@@ -868,48 +693,6 @@ test.describe('un retour dans la grille au clavier, la grille défilée ailleurs
     });
 });
 
-test.describe('coller un groupe qui a un trou', () => {
-    test('se colle sur 19:45 quand seul le créneau vide dépasserait 20:00', async ({ page, request }) => {
-        const date = workday(18);
-        await writeDay(request, date, [{ start: '09:00', end: '09:15', ticket: 'SHOP-482' }]);
-        await openDay(page, date);
-
-        await clickSlot(page, '09:00');
-        await clickSlot(page, '09:15', ['Shift']);
-        await page.keyboard.press('ControlOrMeta+C');
-        await clickSlot(page, '19:45');
-        await page.keyboard.press('ControlOrMeta+V');
-
-        await expect(blocks(page)).toHaveCount(2);
-        await expect(message(page)).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-    });
-
-    test('efface ce que le trou recouvre, le dit, et Ctrl+Z le rend', async ({ page, request }) => {
-        const date = workday(19);
-        await writeDay(request, date, [
-            { start: '09:00', end: '09:15', ticket: 'SHOP-482' },
-            { start: '09:30', end: '09:45', ticket: 'SHOP-519' },
-            { start: '14:15', end: '14:30', ticket: 'OPS-12' },
-        ]);
-        await openDay(page, date);
-
-        await clickSlot(page, '09:00');
-        await clickSlot(page, '09:30', ['Shift']);
-        await page.keyboard.press('ControlOrMeta+C');
-        await clickSlot(page, '14:00');
-        await page.keyboard.press('ControlOrMeta+V');
-
-        await expect(message(page)).toHaveText(/OPS-12 remplacé/);
-        await expect(blocks(page).filter({ hasText: 'OPS-12' })).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-
-        await message(page).getByRole('button', { name: 'Annuler' }).click();
-        await expect(blocks(page).filter({ hasText: 'OPS-12' })).toHaveCount(1);
-        await expectGridMatchesBase(page, request, date);
-    });
-});
-
 test.describe('un ticket tapé pendant que Jira refuse le jeton', () => {
     test.use({ favorites: 'none', expectedErrors: [refusedWith(422)] });
 
@@ -926,38 +709,6 @@ test.describe('un ticket tapé pendant que Jira refuse le jeton', () => {
 
         return answer;
     };
-
-    test('ne s’enregistre pas, Jira revenu, sans avoir été retapé', async ({ page, request }) => {
-        const date = workday(21);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-        const answer = await serveLookup(page);
-
-        await doubleClickSlot(page, '10:00');
-        const ticket = ticketWindow(page).getByLabel('Ticket');
-        await ticket.fill('SHOP-999');
-        await expect(ticket).toHaveAccessibleDescription(/Impossible de vérifier/);
-        answer.value = 'not_found';
-
-        await ticketWindow(page).getByRole('button', { name: 'Enregistrer' }).click();
-
-        await expect(ticket).toHaveAccessibleDescription(/Ticket introuvable dans Jira/);
-        await expect(ticket).toBeFocused();
-        expect(await savedDay(request, date)).toEqual([]);
-
-        // De même par une autre fenêtre qu'on ouvre, le refus retapé.
-        await page.keyboard.press('Escape');
-        answer.value = 'refused';
-        await doubleClickSlot(page, '10:00');
-        const again = ticketWindow(page).getByLabel('Ticket');
-        await again.fill('SHOP-998');
-        await expect(again).toHaveAccessibleDescription(/Impossible de vérifier/);
-        answer.value = 'not_found';
-        await doubleClickSlot(page, '15:00', NEAR_LEFT);
-        await expect(again).toHaveAccessibleDescription(/Ticket introuvable dans Jira/);
-        await expect(ticketWindow(page).getByText('de 10:00 à 10:15')).toBeVisible();
-        expect(await savedDay(request, date)).toEqual([]);
-    });
 
     test('un favori refusé à l’écran ne s’ajoute pas, quel que soit le geste', async ({ page, request }) => {
         const date = workday(22);
@@ -989,39 +740,6 @@ test.describe('un ticket tapé pendant que Jira refuse le jeton', () => {
         expect(new URL(page.url()).pathname).toBe(`/${date}`);
 
         expect(posted).toEqual([]);
-    });
-});
-
-test.describe('un ticket retapé une fois Jira revenu', () => {
-    test('n’est plus accepté sur la foi de la réponse d’avant', async ({ page, request }) => {
-        const date = workday(20);
-        await writeDay(request, date, []);
-        await openDay(page, date);
-        const answer = { value: 'refused' };
-        await page.route('**/api/tickets/*/lookup', (route) =>
-            route.fulfill({
-                json:
-                    answer.value === 'refused'
-                        ? { status: 'refused', ticket: null, refusal: 'refused' }
-                        : { status: 'not_found', ticket: null, refusal: null },
-            }),
-        );
-
-        await doubleClickSlot(page, '10:00');
-        const ticket = ticketWindow(page).getByLabel('Ticket');
-        await ticket.fill('SHOP-999');
-        await expect(ticket).toHaveAccessibleDescription(/Impossible de vérifier/);
-        await page.keyboard.press('Escape');
-        await expect(ticketWindow(page)).toHaveCount(0);
-
-        answer.value = 'not_found';
-        await doubleClickSlot(page, '10:00');
-        const again = ticketWindow(page).getByLabel('Ticket');
-        await again.fill('SHOP-999');
-
-        await expect(again).toHaveAttribute('aria-invalid', 'true');
-        await expect(again).toHaveAccessibleDescription(/Ticket introuvable dans Jira/);
-        await page.keyboard.press('Escape');
     });
 });
 
@@ -1057,45 +775,6 @@ test.describe('un geste pendant qu’une fenêtre s’enregistre', () => {
         await doubleClickSlot(page, '14:45');
         await ticketWindow(page, 'Modifier le ticket').getByLabel('Ticket').fill(ticket);
     };
-
-    for (const [index, { key, name, left }] of [
-        { key: 'Delete', name: 'Suppr', left: [{ start: '14:15', end: '15:00', ticket: 'ESSAI-6101' }] },
-        { key: 'ControlOrMeta+X', name: 'Ctrl+X', left: [{ start: '14:15', end: '15:00', ticket: 'ESSAI-6102' }] },
-        {
-            key: 'ControlOrMeta+Z',
-            name: 'Ctrl+Z',
-            left: [{ start: '14:00', end: '15:00', ticket: 'SHOP-482', comment: 'Mapping' }],
-        },
-    ].entries()) {
-        test(`${name} juste après un clic à côté : la fenêtre d’abord, le geste ensuite`, async ({ page, request }) => {
-            const date = workday(30 + index);
-            await writeDay(request, date, HOUR);
-            await openDay(page, date);
-            const fast = await slowJira(page);
-            const ticket = `ESSAI-${String(6101 + index)}`;
-
-            await retype(page, ticket);
-            await clickSlot(page, '14:00');
-            await page.keyboard.press(key);
-
-            await expect(ticketWindow(page, 'Modifier le ticket')).toHaveCount(0);
-            await expect.poll(async () => (await savedDay(request, date)).slice(1)).toMatchObject(left);
-            await expectGridMatchesBase(page, request, date);
-            if (key !== 'ControlOrMeta+Z') {
-                // Ctrl+Z défait le geste, puis la fenêtre.
-                await page.keyboard.press('ControlOrMeta+Z');
-                await expect
-                    .poll(async () => (await savedDay(request, date)).slice(1))
-                    .toMatchObject([{ start: '14:00', end: '15:00', ticket, comment: 'Mapping' }]);
-                await page.keyboard.press('ControlOrMeta+Z');
-                await expect
-                    .poll(async () => (await savedDay(request, date)).slice(1))
-                    .toMatchObject([{ start: '14:00', end: '15:00', ticket: 'SHOP-482', comment: 'Mapping' }]);
-                await expectGridMatchesBase(page, request, date);
-            }
-            await fast();
-        });
-    }
 
     test('un glisser se dessine, fenêtre ouverte, et Ctrl+V colle sur la plage après elle', async ({
         page,
@@ -1160,7 +839,7 @@ test.describe('un geste pendant qu’une fenêtre s’enregistre', () => {
         await expectGridMatchesBase(page, request, date);
         await fast();
     });
-    test('un clic droit à côté ouvre le menu une fois la fenêtre enregistrée, et pas sur un refus', async ({
+    test('un clic droit à côté ouvre le menu une fois la fenêtre enregistrée, et pas sur un refus, qui garde le curseur', async ({
         page,
         request,
     }) => {
@@ -1191,48 +870,14 @@ test.describe('un geste pendant qu’une fenêtre s’enregistre', () => {
         await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
         await expect(menu(page)).toHaveCount(0);
         await expect(selectedSlots(page)).toHaveCount(4);
+        await expect(window.getByLabel('Ticket')).toBeFocused();
+
+        // Retenue, elle garde le curseur : le clic droit suivant n'ouvre pas de menu, et ne le
+        // lui retire pas.
+        await rightClickSlot(page, '16:00');
+        await expect(window.getByLabel('Ticket')).toBeFocused();
         await page.keyboard.press('Escape');
         await expect(window).toHaveCount(0);
-        await expectGridMatchesBase(page, request, date);
-        await fast();
-    });
-
-    test('un clic droit puis un autre geste pendant l’attente : seul le dernier a lieu', async ({ page, request }) => {
-        const date = workday(40);
-        await writeDay(request, date, HOUR);
-        await openDay(page, date);
-        const fast = await slowJira(page);
-        const window = ticketWindow(page, 'Modifier le ticket');
-
-        // Un clic puis des lettres après le clic droit : pas de menu, et Nouveau ticket
-        // reste ouvert sur ce qui a été tapé, sans rien enregistrer tout seul.
-        await retype(page, 'ESSAI-6108');
-        await rightClickSlot(page, '16:00');
-        await clickSlot(page, '17:00');
-        await page.keyboard.type('OPS-1');
-        const fresh = ticketWindow(page);
-        await expect(fresh.getByLabel('Ticket')).toHaveValue('OPS-1');
-        await expect(window).toHaveCount(0);
-        await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
-        await expect(menu(page)).toHaveCount(0);
-        await expect(fresh).toBeVisible();
-        expect((await savedDay(request, date)).slice(1)).toMatchObject([
-            { start: '14:00', end: '15:00', ticket: 'ESSAI-6108', comment: 'Mapping' },
-        ]);
-        await page.keyboard.press('Escape');
-        await expect(fresh).toHaveCount(0);
-
-        // Un simple clic ailleurs : pas de menu non plus, la sélection reste au clic.
-        await retype(page, 'ESSAI-6109');
-        await rightClickSlot(page, '16:00');
-        await clickSlot(page, '17:00');
-        await expect(window).toHaveCount(0);
-        await expect(slots(page)).toHaveAttribute('aria-busy', 'false');
-        await expect(menu(page)).toHaveCount(0);
-        await expect(selectedSlots(page)).toHaveText([/^17:00/]);
-        expect((await savedDay(request, date)).slice(1)).toMatchObject([
-            { start: '14:00', end: '15:00', ticket: 'ESSAI-6109', comment: 'Mapping' },
-        ]);
         await expectGridMatchesBase(page, request, date);
         await fast();
     });

@@ -15,6 +15,24 @@ final readonly class FileStore implements StateStore
 
     public function update(callable $change): mixed
     {
+        return $this->write($change, fresh: false);
+    }
+
+    /** Un état neuf, comme celui de MemoryStore : les pannes posées à la main s'en vont aussi. */
+    public function reset(): void
+    {
+        $this->write(static fn (): null => null, fresh: true);
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(State): T $change
+     *
+     * @return T
+     */
+    private function write(callable $change, bool $fresh): mixed
+    {
         $directory = \dirname($this->path);
         if (!is_dir($directory) && !mkdir($directory, 0o775, true) && !is_dir($directory)) {
             throw new \RuntimeException(\sprintf('Impossible de créer %s.', $directory));
@@ -29,7 +47,7 @@ final readonly class FileStore implements StateStore
             flock($handle, \LOCK_EX);
             $content = stream_get_contents($handle);
             $data = \is_string($content) && '' !== $content ? json_decode($content, true, flags: \JSON_THROW_ON_ERROR) : [];
-            $state = State::fromArray(\is_array($data) ? $data : []);
+            $state = $fresh ? new State() : State::fromArray(\is_array($data) ? $data : []);
 
             $result = $change($state);
 
@@ -43,18 +61,5 @@ final readonly class FileStore implements StateStore
             flock($handle, \LOCK_UN);
             fclose($handle);
         }
-    }
-
-    public function reset(): void
-    {
-        $this->update(static function (State $state): void {
-            $state->worklogs = [];
-            $state->journal = [];
-            $state->writesByIssue = [];
-            $state->remaining = [];
-            $state->imageTags = State::IMAGE_TAGS;
-            $state->vanishing = [];
-            $state->vanished = [];
-        });
     }
 }

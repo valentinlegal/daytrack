@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { type ClosureFacts, closureReason, staysOpen } from './dayClosure';
 
-export interface DayClosure {
+interface DayClosure {
     /** La grille ne prend aucun geste : voir GridEditing.closed. */
     readonly closed: boolean;
     /** Pourquoi elle est fermée, null quand elle est ouverte. */
@@ -36,7 +36,7 @@ export function useDayClosure(facts: Omit<ClosureFacts, 'openedAnyway'>): DayClo
 }
 
 /** Le message d'une grille fermée, et son bouton. */
-export interface OffDay {
+interface OffDay {
     readonly reason: string;
     readonly onOpen: () => void;
 }

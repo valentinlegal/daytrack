@@ -3,22 +3,12 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { DayToggle } from '../components/DayToggle';
 import { GeneralError } from '../components/Field';
 import { Stepper } from '../components/Stepper';
+import { WEEK, weekdayLetter, weekdayTitle } from '../day/calendar';
 import { duration } from '../day/format';
 import { objectiveRefusal } from '../day/messages';
 import { readObjective, stepObjective } from '../grid/objective';
-import { type EditorSnapshot, type SettingsEditor, UNREAD } from './settingsEditor';
-import { RowLabel, SettingsCard, SettingsRow, SettingsSection } from './SettingsSection';
-
-/** Les jours de la semaine ISO, comme les boutons les écrivent et le lecteur d'écran les dit. */
-const WEEK = [
-    { day: 1, letter: 'L', name: 'Lundi' },
-    { day: 2, letter: 'M', name: 'Mardi' },
-    { day: 3, letter: 'M', name: 'Mercredi' },
-    { day: 4, letter: 'J', name: 'Jeudi' },
-    { day: 5, letter: 'V', name: 'Vendredi' },
-    { day: 6, letter: 'S', name: 'Samedi' },
-    { day: 7, letter: 'D', name: 'Dimanche' },
-] as const;
+import type { EditorSnapshot, SettingsEditor } from './settingsEditor';
+import { RowLabel, SettingsCard, SettingsRow, SettingsSection, Unread } from './SettingsSection';
 
 /** Le champ de l'objectif habituel, vu de la page qui le porte. */
 export interface ObjectiveField {
@@ -74,14 +64,14 @@ export function DaySection({
                                 help="Les autres jours n'ont pas d'objectif et ne sont jamais marqués incomplets."
                             />
                             <div role="group" aria-labelledby="reglages-jours" className="flex flex-none gap-1">
-                                {WEEK.map(({ day, letter, name }) => {
+                                {WEEK.map((day) => {
                                     const worked = settings.workingDays.includes(day);
 
                                     return (
                                         <DayToggle
                                             key={day}
-                                            letter={letter}
-                                            name={name}
+                                            letter={weekdayLetter(day)}
+                                            name={weekdayTitle(day)}
                                             pressed={worked}
                                             onClick={() => {
                                                 editor.setWorkingDay(day, !worked);
@@ -99,11 +89,6 @@ export function DaySection({
             </SettingsCard>
         </SettingsSection>
     );
-}
-
-/** Ce que disent les cartes quand les réglages ne se lisent pas. */
-export function Unread() {
-    return <GeneralError message={UNREAD} className="pb-4" />;
 }
 
 /**
@@ -187,7 +172,7 @@ function HabitualObjective({
 
     // Une durée refusée part d'elle-même : 8h10 donne 8h00 ou 8h15.
     const step = (direction: -1 | 1) => {
-        save(stepObjective(reading.kind === 'format' ? saved : reading.minutes, direction));
+        save(stepObjective(text, saved, direction));
     };
 
     return (
@@ -218,9 +203,6 @@ function HabitualObjective({
                     if (event.key === 'Enter' && !event.repeat) {
                         event.preventDefault();
                         commit();
-                    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                        event.preventDefault();
-                        step(event.key === 'ArrowUp' ? 1 : -1);
                     }
                 }}
             />

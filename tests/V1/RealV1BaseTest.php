@@ -5,6 +5,12 @@ namespace App\Tests\V1;
 use App\Day\UserCalendar;
 use App\Jira\JiraClient;
 use App\Jira\TokenCipher;
+use App\Repository\DayRepository;
+use App\Repository\EmptyDayWatchRepository;
+use App\Repository\FavoriteRepository;
+use App\Repository\JiraConnectionRepository;
+use App\Repository\SettingsRepository;
+use App\Repository\V1ImportRepository;
 use App\Tests\Support\DayApi;
 use App\V1\V1Importer;
 use App\V1\V1ImportResult;
@@ -49,6 +55,12 @@ final class RealV1BaseTest extends WebTestCase
         $container = static::getContainer();
         $importer = new V1Importer(
             $container->get(EntityManagerInterface::class),
+            $container->get(V1ImportRepository::class),
+            $container->get(EmptyDayWatchRepository::class),
+            $container->get(DayRepository::class),
+            $container->get(FavoriteRepository::class),
+            $container->get(JiraConnectionRepository::class),
+            $container->get(SettingsRepository::class),
             $container->get(TokenCipher::class),
             $container->get(JiraClient::class),
             $container->get(UserCalendar::class),

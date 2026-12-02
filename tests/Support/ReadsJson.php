@@ -64,4 +64,20 @@ trait ReadsJson
 
         return $value;
     }
+
+    /**
+     * Les cas d'une section d'un fichier de tests/cases, que le navigateur rejoue aussi, sous
+     * leur nom.
+     *
+     * @return iterable<string, array{array<mixed>}>
+     */
+    protected static function casesOf(string $file, string $section): iterable
+    {
+        $json = file_get_contents(__DIR__.'/../cases/'.$file);
+        Assert::assertIsString($json);
+
+        foreach (self::listAt(json_decode($json, true, flags: \JSON_THROW_ON_ERROR), $section) as $case) {
+            yield self::stringAt($case, 'name') => [$case];
+        }
+    }
 }
