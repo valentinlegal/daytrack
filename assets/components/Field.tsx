@@ -5,10 +5,14 @@ import { ErrorIcon } from './icons';
 /**
  * Le bord, le focus et l'erreur d'un champ : au focus, le bord et un anneau de 1 px en
  * --focus ; en erreur, en --inc. Le texte saisi reste en --ink. La zone de texte et le
- * contrôle pas à pas en reprennent la forme.
+ * contrôle pas à pas en reprennent la forme ; le champ d'une durée sous un jour des
+ * réglages, trop étroit pour une marge, aussi.
  */
-export const FIELD_FRAME =
-    'rounded-2 border border-line-field bg-bg px-3 text-ink outline-none placeholder:text-ink-3 focus:border-focus focus:ring focus:ring-focus aria-invalid:border-inc aria-invalid:ring aria-invalid:ring-inc';
+export const FIELD_BOX =
+    'rounded-2 border border-line-field bg-bg text-ink outline-none placeholder:text-ink-3 focus:border-focus focus:ring focus:ring-focus aria-invalid:border-inc aria-invalid:ring aria-invalid:ring-inc';
+
+/** Le cadre d'un champ, et sa marge intérieure. */
+export const FIELD_FRAME = `${FIELD_BOX} px-3`;
 
 /** Un champ d'une ligne ; sa largeur se pose à côté. */
 export const FIELD_INPUT = `h-field ${FIELD_FRAME}`;

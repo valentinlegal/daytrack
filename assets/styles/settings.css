@@ -16,18 +16,6 @@
         grid-template-columns: var(--w-side-narrow) var(--w-pop);
     }
 
-    /* Le pas à pas de l'objectif habituel : ses deux boutons, leurs écarts, et la place d'une durée. */
-    .settings-stepper {
-        --stepper-width: calc(var(--h-field) * 2 + var(--s-2) * 2 + var(--w-id));
-
-        width: var(--stepper-width);
-    }
-
-    /* Son refus prend la largeur de la carte, pas celle du contrôle. */
-    .settings-stepper p {
-        white-space: nowrap;
-    }
-
     /* Le bouton de la teinte d'un type : 136 px. */
     .tint-button {
         --tint-button-width: calc(var(--s-7) * 3 + var(--s-4));

@@ -19,7 +19,7 @@ final readonly class DayView
         public \DateTimeImmutable $date,
         public int $version,
         public int $objective,
-        /** Celui des réglages, où ramène « Revenir à … » de la fenêtre Objectif du jour. */
+        /** Celui des réglages pour ce jour de la semaine, où ramène « Revenir à … » de la fenêtre Objectif du jour. */
         public int $habitualObjective,
         public Grid $grid,
         public DayFigures $figures,

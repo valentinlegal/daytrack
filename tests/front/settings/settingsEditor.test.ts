@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 
 import { UNSAVED } from '../../../assets/serverApi';
 import type { Settings, SettingsApi, SettingsResult } from '../../../assets/settings/settingsApi';
-import { SettingsEditor } from '../../../assets/settings/settingsEditor';
+import { objectiveUnsaved, SettingsEditor } from '../../../assets/settings/settingsEditor';
 import { type Tint, TINTS } from '../../../assets/settings/tints';
 
 const STORY = '0199a3c4-5b6d-7e8f-9a0b-1c2d3e4f5a6b';
 const BUG = '0199a3c4-5b6d-7e8f-9a0b-1c2d3e4f5a6c';
 
 const START: Settings = {
-    habitualObjective: 450,
+    objectives: [450, 450, 450, 450, 450, 450, 450],
     workingDays: [1, 2, 3, 4, 5],
     issueTypes: [
         { id: STORY, name: 'Story', color: 'vert' },
@@ -33,8 +33,11 @@ class FakeServer implements SettingsApi {
         return Promise.resolve(this.settings);
     }
 
-    setHabitualObjective(minutes: number): Promise<SettingsResult> {
-        return this.write(`objectif ${String(minutes)}`, (settings) => ({ ...settings, habitualObjective: minutes }));
+    setHabitualObjective(day: number, minutes: number): Promise<SettingsResult> {
+        return this.write(`objectif ${String(day)} ${String(minutes)}`, (settings) => ({
+            ...settings,
+            objectives: settings.objectives.map((other, index) => (index === day - 1 ? minutes : other)),
+        }));
     }
 
     setWorkingDay(day: number, worked: boolean): Promise<SettingsResult> {
@@ -122,35 +125,73 @@ describe("l'éditeur des réglages", () => {
     it('n’envoie qu’une fois un réglage changé plusieurs fois pendant une attente, à sa dernière valeur', async () => {
         const { editor, server } = await loaded();
 
-        editor.setHabitualObjective(465);
-        editor.setHabitualObjective(480);
-        editor.setHabitualObjective(495);
-        editor.setHabitualObjective(510);
-        expect(editor.current().settings?.habitualObjective).toBe(510);
+        editor.setHabitualObjective(5, 465);
+        editor.setHabitualObjective(5, 480);
+        editor.setHabitualObjective(1, 420);
+        editor.setHabitualObjective(5, 390);
+        expect(editor.current().settings?.objectives).toEqual([420, 450, 450, 450, 390, 450, 450]);
 
         await server.answer();
-        expect(editor.current().settings?.habitualObjective, 'La réponse en retard ne défait pas l’écran.').toBe(510);
+        expect(editor.current().settings?.objectives, 'La réponse en retard ne défait pas l’écran.').toEqual([
+            420, 450, 450, 450, 390, 450, 450,
+        ]);
+        await server.answer();
         await server.answer();
 
-        expect(server.received).toEqual(['objectif 465', 'objectif 510']);
-        expect(server.settings.habitualObjective).toBe(510);
+        expect(server.received, 'Chaque jour part à sa dernière valeur.').toEqual([
+            'objectif 5 465',
+            'objectif 1 420',
+            'objectif 5 390',
+        ]);
+        expect(server.settings.objectives).toEqual([420, 450, 450, 450, 390, 450, 450]);
     });
 
     it('dit un refus à son endroit, et remet ce qu’il visait comme le serveur le tient', async () => {
         const { editor, server } = await loaded();
 
         server.next = 'refuse';
-        editor.setHabitualObjective(480);
+        editor.setHabitualObjective(5, 480);
         editor.setWorkingDay(6, true);
         await server.answer();
 
-        expect(editor.current().errors).toEqual({ objective: 'Refusé.' });
-        expect(editor.current().settings?.habitualObjective).toBe(450);
+        expect(editor.current().errors).toEqual({ 'objective:5': 'Refusé.' });
+        expect(editor.current().settings?.objectives[4]).toBe(450);
         expect(editor.current().settings?.workingDays, 'Le reste part.').toEqual([1, 2, 3, 4, 5, 6]);
 
         await server.answer();
-        editor.setHabitualObjective(495);
+        editor.setHabitualObjective(5, 495);
         expect(editor.current().errors, 'Un nouveau geste efface le refus.').toEqual({});
+    });
+
+    it('oublie le refus de l’objectif d’un jour qu’on décoche, qui n’a plus de champ', async () => {
+        // Given
+        const { editor, server } = await loaded();
+        server.next = 'fail';
+        editor.setHabitualObjective(5, 390);
+        await server.answer();
+
+        // When
+        server.next = 'accept';
+        editor.setWorkingDay(5, false);
+
+        // Then
+        expect(editor.current().errors).toEqual({});
+    });
+
+    it('oublie l’échec de l’objectif d’un jour décoché pendant son envoi, qui n’a plus de champ', async () => {
+        // Given
+        const { editor, server } = await loaded();
+        server.next = 'fail';
+        editor.setHabitualObjective(5, 390);
+        editor.setWorkingDay(5, false);
+
+        // When
+        await server.answer();
+        await server.answer();
+
+        // Then
+        expect(editor.current().errors).toEqual({});
+        expect(objectiveUnsaved(editor.current()), 'Rien ne retient la page sans le dire.').toBe(false);
     });
 
     it('dit qu’un enregistrement n’a pas abouti, sans rien laisser à l’écran qui ne soit enregistré', async () => {
@@ -168,7 +209,7 @@ describe("l'éditeur des réglages", () => {
         const { editor, server } = await loaded();
         let settled = false;
 
-        editor.setHabitualObjective(480);
+        editor.setHabitualObjective(5, 480);
         editor.setWorkingDay(6, true);
         void editor.settled().then(() => {
             settled = true;
@@ -184,7 +225,7 @@ describe("l'éditeur des réglages", () => {
     it('dit tout enregistré une fois arrivé ce qui partait encore, comme le veut Ctrl/⌘+S', async () => {
         // Given
         const { editor, server } = await loaded();
-        editor.setHabitualObjective(480);
+        editor.setHabitualObjective(5, 480);
 
         // When
         const saved = editor.saved();
@@ -223,6 +264,7 @@ describe("l'éditeur des réglages", () => {
         const gesture = fc.oneof(
             fc.record({
                 kind: fc.constant('objective' as const),
+                day: fc.integer({ min: 1, max: 7 }),
                 minutes: fc.integer({ min: 0, max: 52 }).map((q) => q * 15),
             }),
             fc.record({ kind: fc.constant('day' as const), day: fc.integer({ min: 1, max: 7 }), worked: fc.boolean() }),
@@ -244,7 +286,7 @@ describe("l'éditeur des réglages", () => {
                 for (const { gesture: g, outcome, answers } of steps) {
                     server.next = outcome;
                     if (g.kind === 'objective') {
-                        editor.setHabitualObjective(g.minutes);
+                        editor.setHabitualObjective(g.day, g.minutes);
                     } else if (g.kind === 'day') {
                         editor.setWorkingDay(g.day, g.worked);
                     } else {

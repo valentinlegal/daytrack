@@ -31,4 +31,19 @@ final class SettingsRepository extends ServiceEntityRepository implements Lockab
 
         return $settings instanceof Settings ? $settings : null;
     }
+
+    /**
+     * Les réglages à changer, sous le verrou (LockedTransaction) : la ligne naît à la première
+     * écriture, et deux onglets ne créent pas chacun la leur.
+     */
+    public function toChange(): Settings
+    {
+        $settings = $this->current();
+        if (null === $settings) {
+            $settings = new Settings();
+            $this->getEntityManager()->persist($settings);
+        }
+
+        return $settings;
+    }
 }

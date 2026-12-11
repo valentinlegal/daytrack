@@ -62,10 +62,10 @@ export function ObjectiveWindow({
      */
     flushRef: RefObject<OpenWindow | null>;
     /**
-     * L'objectif habituel tel que les réglages le tiennent : un autre onglet a pu le
-     * changer depuis que la journée s'est lue.
+     * L'objectif habituel du jour de cette date tel que les réglages le tiennent : un autre
+     * onglet a pu le changer depuis que la journée s'est lue.
      */
-    readHabitual?: (() => Promise<number>) | undefined;
+    readHabitual?: ((date: string) => Promise<number>) | undefined;
     onClose: () => void;
 }) {
     if (!open || session === null || day === null) {
@@ -105,17 +105,18 @@ function ObjectiveForm({
     anchor: RefObject<Measurable | null>;
     alignOffset: number;
     flushRef: RefObject<OpenWindow | null>;
-    readHabitual?: (() => Promise<number>) | undefined;
+    readHabitual?: ((date: string) => Promise<number>) | undefined;
     onClose: () => void;
 }) {
     const fieldRef = useRef<HTMLInputElement>(null);
-    // « Revenir à … » propose celui des réglages : la journée le dit, puis les réglages
-    // le redisent, à jour, dès qu'ils répondent. Sans réponse, celui de la journée tient.
+    // « Revenir à … » propose celui des réglages pour ce jour de la semaine : la journée le
+    // dit, puis les réglages le redisent, à jour, dès qu'ils répondent. Sans réponse, celui
+    // de la journée tient.
     const [habitual, setHabitual] = useState(day.habitualObjective);
     const readHabitualRef = useRef(readHabitual);
     useEffect(() => {
         let current = true;
-        void readHabitualRef.current?.().then(
+        void readHabitualRef.current?.(day.date).then(
             (minutes) => {
                 if (current) {
                     setHabitual(minutes);
@@ -127,7 +128,7 @@ function ObjectiveForm({
         return () => {
             current = false;
         };
-    }, []);
+    }, [day.date]);
     const [text, setText] = useState(() => duration(day.objective));
     const [error, setError] = useState<string | null>(null);
     const [general, setGeneral] = useState<string | null>(null);
@@ -286,7 +287,7 @@ function ObjectiveForm({
                                 <b className="font-semibold text-ink tabular-nums">{Quarter.format(end)}</b>.{' '}
                             </>
                         ) : null}
-                        Les autres jours gardent votre objectif habituel.
+                        Les autres jours gardent leur objectif habituel.
                     </p>
                     {withdrawn !== null && <p className="text-sm leading-(--lh) text-ink-2">{withdrawn}</p>}
                 </div>

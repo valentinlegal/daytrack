@@ -58,8 +58,7 @@ final class TestDatabaseTest extends WebTestCase
         $this->putObjective(self::intAt($day, 'version'), 420);
         [$status] = $this->send('POST', '/api/favorites', ['ticket' => 'SHOP-482', 'position' => 0]);
         self::assertSame(201, $status);
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 450]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(450);
     }
 
     /**

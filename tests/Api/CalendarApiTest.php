@@ -183,14 +183,22 @@ final class CalendarApiTest extends WebTestCase
     public function testUnObjectifHabituelAZeroNeGriseNiNeSignaleAucunJour(): void
     {
         $this->watchEmptyDaysSince('2026-09-30 10:00:00 Europe/Paris');
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 0]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(0);
         $this->write(0, [self::pause('12:00', '13:00')], '2026-10-01');
 
         self::assertSame([], $this->marks(), 'Aucun jour n\'est sous un objectif de 0h00.');
         self::assertSame([], $this->daysOff(), 'Aucun n\'a été déclaré.');
         self::assertFalse($this->day('2026-10-02')['declaredOff']);
         self::assertFalse($this->day('2026-10-01')['declaredOff']);
+    }
+
+    public function testUnJourVideSuitLObjectifHabituelDeSonJourDeLaSemaine(): void
+    {
+        $this->watchEmptyDaysSince('2026-09-30 10:00:00 Europe/Paris');
+
+        $this->putHabitualObjective(5, 0);
+
+        self::assertSame(['2026-10-01' => 'incomplete', '2026-10-05' => 'incomplete'], $this->marks(), 'Le vendredi vide n\'est sous aucun objectif.');
     }
 
     public function testUnOngletResteOuvertNeSaisitRienSurUnJourMisAZeroAilleurs(): void
@@ -250,8 +258,7 @@ final class CalendarApiTest extends WebTestCase
     public function testUnJourGardeLObjectifQuIlAvaitASaPremiereSaisie(): void
     {
         $this->write(0, [self::work('09:00', '15:00', 'SHOP-482')], '2026-10-02');
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 360]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(360);
 
         self::assertSame(['2026-10-02' => 'incomplete'], $this->marks(), 'Changer l\'habituel ne touche pas une journée déjà saisie.');
     }

@@ -62,6 +62,25 @@ trait DayApi
     }
 
     /**
+     * L'objectif habituel d'un jour de la semaine, de 1 pour lundi à 7 pour dimanche.
+     *
+     * @return array{int, array<mixed>}
+     */
+    protected function putHabitualObjective(int $isoDay, int $objective): array
+    {
+        return $this->send('PUT', '/api/settings/habitual-objective/'.$isoDay, ['objective' => $objective]);
+    }
+
+    /** Le même objectif habituel pour les sept jours de la semaine. */
+    protected function setEveryHabitualObjective(int $objective): void
+    {
+        foreach (range(1, 7) as $isoDay) {
+            [$status, $body] = $this->putHabitualObjective($isoDay, $objective);
+            Assert::assertSame(200, $status, json_encode($body, \JSON_THROW_ON_ERROR));
+        }
+    }
+
+    /**
      * Un geste qui doit passer : rend la journée écrite.
      *
      * @param list<array<string, ?string>> $changes

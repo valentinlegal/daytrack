@@ -8,7 +8,8 @@ import { pinFooter, SAMPLE_SETTINGS } from './settings';
  * Les écrans des réglages : la page entière — `reglages` —, la grille des teintes ouverte
  * sur « Support client » — `reglages-couleur` — et la page défilée, sa barre restée en
  * haut — `reglages-defile` —, la section Jira modifiée qu'on quitte —
- * `reglages-jira-modifiee` —, et Ctrl/⌘+S sans rien à enregistrer — `reglages-enregistre`.
+ * `reglages-jira-modifiee` —, Ctrl/⌘+S sans rien à enregistrer — `reglages-enregistre` —, et
+ * l'objectif du vendredi refusé, le refus sous la rangée — `reglages-objectif-refus`.
  * Chacun a sa capture de référence à 1440 × 900 dans les deux thèmes, `reglages` aussi à
  * 1024 × 720, où sa barre se resserre, et son contrôle d'accessibilité. Le compte et les
  * réglages d'exemple sont servis à la page.
@@ -38,6 +39,15 @@ const SCREENS: { name: string; reach: (page: Page) => Promise<void>; reflows?: 1
             await expect(
                 page.getByRole('status').filter({ hasText: 'Toutes les modifications sont enregistrées.' }),
             ).toBeVisible();
+        },
+    },
+    {
+        name: 'reglages-objectif-refus',
+        reach: async (page) => {
+            const friday = page.getByRole('textbox', { name: 'Objectif du vendredi' });
+            await friday.fill('6h20');
+            await page.keyboard.press('Enter');
+            await expect(friday).toHaveAttribute('aria-invalid', 'true');
         },
     },
     {

@@ -134,7 +134,7 @@ final class SendRandomTest extends WebTestCase
                     [$kind, $ticket, $comment] = self::CONTENTS[$random->getInt(0, \count(self::CONTENTS) - 1)];
                     $change = ['start' => Quarter::format(self::FIRST + 15 * $start), 'end' => Quarter::format(self::FIRST + 15 * $end), 'kind' => $kind];
                     if ('work' === $kind) {
-                        $change += ['ticket' => \sprintf((string) $ticket, $sequence + 1), 'comment' => $comment];
+                        $change += ['ticket' => \sprintf($ticket, $sequence + 1), 'comment' => $comment];
                     }
                 }
 

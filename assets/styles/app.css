@@ -140,6 +140,16 @@
     --color-ty-bg: var(--ty-bg);
     --color-ty-line: var(--ty-line);
     --color-ty-id: var(--ty-id);
+
+    /* Le logo de Noël (assets/components/ChristmasLogo.tsx). */
+    --color-xmas-red: var(--xmas-red);
+    --color-xmas-red-shade: var(--xmas-red-shade);
+    --color-xmas-green: var(--xmas-green);
+    --color-xmas-green-shade: var(--xmas-green-shade);
+    --color-xmas-fur: var(--xmas-fur);
+    --color-xmas-fur-shade: var(--xmas-fur-shade);
+    --color-xmas-edge: var(--xmas-edge);
+    --color-xmas-shine: var(--xmas-shine);
 }
 
 @layer base {

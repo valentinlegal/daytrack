@@ -1763,7 +1763,7 @@ test.describe('l’objectif du jour', () => {
         await expect(objectiveButton(page)).toHaveAttribute('aria-expanded', 'true');
         await expect(window).toHaveAccessibleDescription('Mercredi 22 octobre');
         // 2h30 à faire depuis 15:15, le début du créneau en cours.
-        await expect(window).toContainText('Fin prévue à 17:45. Les autres jours gardent votre objectif habituel.');
+        await expect(window).toContainText('Fin prévue à 17:45. Les autres jours gardent leur objectif habituel.');
         // À l'objectif habituel, rien à remettre.
         await expect(window.getByRole('button', { name: 'Revenir à 7h30' })).toHaveCount(0);
         const field = window.getByLabel('Durée à travailler');

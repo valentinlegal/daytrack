@@ -600,7 +600,7 @@ final readonly class DayWriter
 
         return $this->write($date, $version, true, function (Day $day, array $planned) use ($date, $objective): void {
             // Lu sous le verrou, comme à la naissance d'une journée.
-            $habitual = $this->settings->habitualObjective();
+            $habitual = $this->settings->habitualObjective($date);
             $wasOff = $day->isDeclaredOff();
             if ($objective === $habitual) {
                 $day->returnToHabitual($habitual);

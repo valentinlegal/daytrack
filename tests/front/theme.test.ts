@@ -160,6 +160,22 @@ describe('followTheme', () => {
         stop();
     });
 
+    it('recharge l’icône de Noël de l’onglet quand le système change de thème, sans revenir à celle de l’année', () => {
+        // Given
+        document.head.innerHTML = '<link rel="icon" href="/favicon-noel.svg" type="image/svg+xml">';
+        const system = fakeSystem(false);
+        stubSystem(system.query);
+        const stop = followTheme(document.documentElement, window);
+
+        // When
+        system.setDark(true);
+
+        // Then
+        expect(document.head.querySelector('link')?.getAttribute('href')).toBe('/favicon-noel.svg?theme=dark');
+        stop();
+        document.head.replaceChildren();
+    });
+
     it('suit un choix changé dans un autre onglet', () => {
         stubSystem(fakeSystem(false).query);
         const stop = followTheme(document.documentElement, window);

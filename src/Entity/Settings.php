@@ -10,8 +10,9 @@ use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * Ce qui vaut pour chaque nouvelle journée : l'objectif habituel et les jours
- * travaillés. Une installation, un utilisateur : la base refuse une seconde ligne.
+ * Ce qui vaut pour chaque nouvelle journée : l'objectif habituel de chaque jour de la
+ * semaine et les jours travaillés. Une installation, un utilisateur : la base refuse une
+ * seconde ligne.
  *
  * La ligne n'existe qu'une fois un réglage changé : jusque-là, les valeurs par
  * défaut valent sans rien écrire.
@@ -22,6 +23,9 @@ class Settings
     /** Du lundi au vendredi, en jours de la semaine ISO : 1 pour lundi, 7 pour dimanche. */
     public const array DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
 
+    /** 7h30 pour chacun des sept jours, du lundi au dimanche. */
+    public const array DEFAULT_OBJECTIVES = [Objective::HABITUAL, Objective::HABITUAL, Objective::HABITUAL, Objective::HABITUAL, Objective::HABITUAL, Objective::HABITUAL, Objective::HABITUAL];
+
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
     public private(set) Uuid $id;
@@ -30,9 +34,14 @@ class Settings
     #[ORM\Column(type: Types::SMALLINT, unique: true)]
     private int $single = 1;
 
-    /** En minutes, au quart d'heure, de 0h00 à 13h00. */
-    #[ORM\Column(type: Types::SMALLINT)]
-    public int $habitualObjective = Objective::HABITUAL;
+    /**
+     * Du lundi au dimanche, en minutes, au quart d'heure, de 0h00 à 13h00. Un jour non
+     * travaillé garde le sien : recoché, il le retrouve.
+     *
+     * @var list<int>
+     */
+    #[ORM\Column(type: Types::JSON)]
+    public private(set) array $objectives = self::DEFAULT_OBJECTIVES;
 
     /** @var list<int> */
     #[ORM\Column(type: Types::JSON)]
@@ -41,6 +50,12 @@ class Settings
     public function __construct()
     {
         $this->id = Uuid::v7();
+    }
+
+    /** Change l'objectif habituel d'un jour de la semaine, de 1 pour lundi à 7 pour dimanche. */
+    public function setObjective(int $isoDay, int $objective): void
+    {
+        $this->objectives = array_map(static fn (int $minutes, int $day): int => $day === $isoDay ? $objective : $minutes, $this->objectives, range(1, 7));
     }
 
     /** Allume ou éteint un jour de la semaine ; les sept peuvent s'éteindre. */

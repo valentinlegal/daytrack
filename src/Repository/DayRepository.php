@@ -71,18 +71,45 @@ final class DayRepository extends ServiceEntityRepository implements Lockable
     }
 
     /**
+     * Les journées de ce jour de la semaine, de $from en avant, prennent ce nouvel objectif
+     * habituel, sauf celles dont l'objectif a été choisi pour elles. Leur version avance :
+     * l'onglet qui les montre avec l'ancien reçoit le refus habituel à son prochain geste, et
+     * se relit. Sous le verrou.
+     */
+    public function followHabitual(int $isoDay, int $objective, \DateTimeImmutable $from): void
+    {
+        /** @var list<Day> $days */
+        $days = $this->createQueryBuilder('day')
+            ->where('day.date >= :from')
+            ->andWhere('day.objectiveChosen = false')
+            ->andWhere('day.objective <> :objective')
+            ->setParameter('from', $from, Types::DATE_IMMUTABLE)
+            ->setParameter('objective', $objective)
+            ->getQuery()
+            ->getResult();
+
+        foreach ($days as $day) {
+            if ((int) $day->date->format('N') === $isoDay) {
+                $this->advance($day->date);
+                $day->objective = $objective;
+            }
+        }
+    }
+
+    /**
      * La journée de ce jour prête à se remplir, sous le verrou : elle naît avec l'objectif
      * habituel du moment — à persister —, ou, vide et sans objectif choisi, elle le reprend
-     * comme une journée qui naît. Remplie, elle ne le suivrait plus. Lu sous le verrou, un
+     * comme une journée qui naît. Remplie, elle ne le reprend ici plus : seul un changement de
+     * l'objectif de son jour de la semaine la réécrit (followHabitual). Lu sous le verrou, un
      * objectif habituel changé dans un autre onglet vaut pour elle.
      */
     public function toFill(?Day $day, \DateTimeImmutable $date): Day
     {
         if (null === $day) {
-            return new Day($date, $this->settings->habitualObjective());
+            return new Day($date, $this->settings->habitualObjective($date));
         }
         if ($day->followsHabitual()) {
-            $day->objective = $this->settings->habitualObjective();
+            $day->objective = $this->settings->habitualObjective($date);
         }
 
         return $day;

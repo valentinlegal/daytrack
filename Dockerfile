@@ -1,4 +1,5 @@
-# syntax=docker/dockerfile:1
+# Sans ligne « syntax » en tête : ce fichier se lit avec l'analyseur du BuildKit qui le
+# construit, figé avec lui, plutôt qu'avec une image tirée à chaque construction.
 
 # Étage commun : FrankenPHP et PHP 8.5, rien d'autre.
 #
@@ -11,7 +12,7 @@
 # l'empreinte. Les deux se remontent ensemble, volontairement, par un commit comme un
 # autre. L'empreinte est celle de la liste multi-architecture : les deux architectures
 # tirent la même version.
-FROM dunglas/frankenphp:1.13.4-php8.5-alpine@sha256:974e767f7694964fdb23ead3172dd0a12cedefbd929fbe0db7f69a680663295d AS base
+FROM dunglas/frankenphp:1.14.1-php8.5-alpine@sha256:c249f279255f4d49742e4cce05e0b6e47e09e4df6ff4beaf593d0e7d28c7a61c AS base
 
 WORKDIR /app
 
@@ -23,6 +24,11 @@ COPY --link frankenphp/conf.d/10-app.ini $PHP_INI_DIR/conf.d/
 HEALTHCHECK --start-period=1m --start-interval=1s CMD curl -f http://localhost:2019/metrics || exit 1
 
 
+# Composer, figé par son empreinte comme les images : il écrit vendor/, qui part dans l'image
+# publiée. Les étages qui installent les paquets PHP n'en prennent que le binaire.
+FROM composer/composer:2.11.3-bin@sha256:2990de2e55e336422625cdac47b76dcf66a19e5b624d9c8b2f2c30a016242a58 AS composer
+
+
 # Étage de développement : l'étage commun, plus le confort qui n'a rien à faire en
 # production. Le code est monté depuis le poste au lieu d'être copié.
 FROM base AS dev
@@ -30,8 +36,8 @@ FROM base AS dev
 # « bash » : l'image est Alpine, et « docker compose exec app bash » — la première
 # chose qu'on tape pour aller voir — échoue sans lui.
 RUN apk add --no-cache bash \
- && install-php-extensions @composer \
  && mv "$PHP_INI_DIR/php.ini-development" "$PHP_INI_DIR/php.ini"
+COPY --link --from=composer /composer /usr/local/bin/composer
 
 # Composer tourne en administrateur dans ce conteneur, et c'est voulu : le code
 # appartient au poste, monté tel quel.
@@ -52,7 +58,7 @@ RUN cp "$PHP_INI_DIR/php.ini" "$PHP_INI_DIR/php-cli.ini" \
 # Composer sert ici et ne va pas plus loin.
 FROM base AS vendor
 
-RUN install-php-extensions @composer
+COPY --link --from=composer /composer /usr/local/bin/composer
 
 ENV APP_ENV=prod \
     APP_DEBUG=0
@@ -84,7 +90,7 @@ RUN composer dump-autoload --classmap-authoritative --no-dev \
 # (compose.yaml) part de cet étage. Debian plutôt qu'Alpine : les modules natifs qu'il
 # installe servent aussi au conteneur de Playwright, qui est un Ubuntu, et ceux de la
 # compilation (Tailwind, Lightning CSS) sont les mêmes qu'en développement.
-FROM node:24.22.2-trixie@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS node
+FROM node:24.23.0-trixie@sha256:7d914ef53d195fe50cf52f47cf5c3db456b81979a83ebee005f89c88ec2a63e6 AS node
 
 
 # Les fichiers du navigateur, compilés à part : Node sert ici et ne va pas plus loin.
@@ -120,6 +126,7 @@ RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 COPY --link --from=vendor /app /app
 COPY --link --from=assets /app/public/build /app/public/build
 COPY --link --chmod=755 frankenphp/docker-entrypoint.sh /usr/local/bin/daytrack-entrypoint
+COPY --link --chmod=755 frankenphp/daytrack-authority.sh /usr/local/bin/daytrack-authority
 
 RUN mkdir -p /app/db /data/caddy /config/caddy \
  && chown -R 33:33 /app/var /app/db /data /config

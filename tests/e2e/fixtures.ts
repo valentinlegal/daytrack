@@ -1,7 +1,15 @@
 import { readFileSync } from 'node:fs';
 
 import AxeBuilder from '@axe-core/playwright';
-import { type APIRequestContext, test as base, expect, type Page, type Request, type TestInfo } from '@playwright/test';
+import {
+    type APIRequestContext,
+    test as base,
+    expect,
+    type Locator,
+    type Page,
+    type Request,
+    type TestInfo,
+} from '@playwright/test';
 
 import { collectDays, holds, releaseDays, reserveDay, stopCollecting } from './day';
 import { CONNECTED, describedTickets, type JiraSetup, serveJira } from './jira';
@@ -356,6 +364,7 @@ export async function expectScreen(page: Page, testInfo: TestInfo, name: string,
             node.textContent = 'v2.4.0';
         });
     }
+    await withoutChristmas(page);
 
     if (CANONICAL_ARCH) {
         await expect(page).toHaveScreenshot(name, { fullPage });
@@ -364,6 +373,31 @@ export async function expectScreen(page: Page, testInfo: TestInfo, name: string,
     }
 
     await page.screenshot({ path: testInfo.outputPath(name), fullPage, animations: 'disabled' });
+    testInfo.annotations.push({
+        type: 'capture',
+        description: `${name} prise, comparée seulement sur l'architecture de ses références`,
+    });
+}
+
+/**
+ * Le logo de Noël, du 15 au 31 décembre, remis au logo de l'année : une capture ne change
+ * pas avec la saison. Le décor s'efface, et le sucre d'orge reprend l'encre du trait
+ * (assets/components/ChristmasLogo.tsx). Seul le parcours du logo de Noël le montre, et il
+ * prouve que l'effacer redonne le logo de l'année (tests/e2e/logo.spec.ts).
+ */
+export async function withoutChristmas(page: Page): Promise<void> {
+    await page.addStyleTag({ content: '[data-decor] { display: none } [data-decor-trait] { fill: currentColor }' });
+}
+
+/** Une partie de l'écran, comparée telle qu'elle est, décor de Noël compris. */
+export async function expectPart(part: Locator, testInfo: TestInfo, name: string): Promise<void> {
+    if (CANONICAL_ARCH) {
+        await expect(part).toHaveScreenshot(name);
+
+        return;
+    }
+
+    await part.screenshot({ path: testInfo.outputPath(name), animations: 'disabled' });
     testInfo.annotations.push({
         type: 'capture',
         description: `${name} prise, comparée seulement sur l'architecture de ses références`,

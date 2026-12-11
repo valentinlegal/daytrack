@@ -2,9 +2,13 @@ import type { Locator } from '@playwright/test';
 
 import { clearDay, startTimeAt } from './day';
 import { dragSlots, savedDay, ticketWindow } from './editing';
-import { expect, refusedWith, test } from './fixtures';
+import { expect, expectAccessible, expectPart, refusedWith, test, THEMES, withoutChristmas } from './fixtures';
 
 const DATE = '2026-10-05';
+
+/** Aujourd'hui pour le navigateur : hors de Noël, ou en plein dedans. */
+const TODAY = '2026-10-07';
+const CHRISTMAS = '2026-12-20';
 
 /** Le logo se lit « DayTrack », à sa hauteur, dans la couleur du texte de son thème. */
 async function expectLogo(logo: Locator, height: number) {
@@ -22,8 +26,8 @@ async function expectLogo(logo: Locator, height: number) {
     expect(color).toBe(ink);
 }
 
-for (const scheme of ['light', 'dark'] as const) {
-    test.describe(`le logo, en thème ${scheme === 'light' ? 'clair' : 'sombre'}`, () => {
+for (const { scheme, name } of THEMES) {
+    test.describe(`le logo, en thème ${name}`, () => {
         test.use({ colorScheme: scheme });
 
         test('dans la barre de la journée', async ({ page }) => {
@@ -31,9 +35,12 @@ for (const scheme of ['light', 'dark'] as const) {
             await expectLogo(page.getByRole('banner').getByRole('img', { name: 'DayTrack' }), 28);
         });
 
-        test('dans la barre des réglages', async ({ page }) => {
+        test('dans la barre des réglages', async ({ page }, testInfo) => {
+            await startTimeAt(page, TODAY, '10:00');
             await page.goto('/reglages');
             await expectLogo(page.getByRole('banner').getByRole('img', { name: 'DayTrack' }), 28);
+            // La même capture que le logo de Noël effacé (« le logo de Noël », plus bas).
+            await expectPart(page.getByRole('banner'), testInfo, `reglages-annee-${name}.png`);
         });
     });
 }
@@ -51,6 +58,10 @@ test.describe('le logo de la bienvenue', () => {
 });
 
 test.describe('les icônes de la page', () => {
+    test.beforeEach(async ({ page }) => {
+        await startTimeAt(page, TODAY, '10:00');
+    });
+
     for (const [href, type] of [
         ['/favicon.svg', 'image/svg+xml'],
         ['/favicon-32.png', 'image/png'],
@@ -67,8 +78,6 @@ test.describe('les icônes de la page', () => {
 });
 
 test.describe("le logo mène à aujourd'hui", () => {
-    const TODAY = '2026-10-07';
-
     test.beforeEach(async ({ page }) => {
         await startTimeAt(page, TODAY, '10:00');
     });
@@ -116,9 +125,9 @@ test.describe("le logo mène à aujourd'hui", () => {
             throw new Error('Une demande de confirmation est apparue.');
         });
         const saved = page.waitForRequest(
-            (sent) => sent.url().endsWith('/habitual-objective') && sent.method() !== 'GET',
+            (sent) => sent.url().endsWith('/habitual-objective/1') && sent.method() !== 'GET',
         );
-        await page.getByRole('textbox', { name: 'Objectif habituel' }).fill('7h45');
+        await page.getByRole('textbox', { name: 'Objectif du lundi' }).fill('7h45');
         await page
             .getByRole('banner')
             .getByRole('link', { name: /^DayTrack/ })
@@ -131,8 +140,6 @@ test.describe("le logo mène à aujourd'hui", () => {
 
 test.describe('le logo, une fenêtre ouverte', () => {
     test.use({ expectedErrors: [refusedWith(422)] });
-    const TODAY = '2026-10-07';
-
     test.beforeEach(async ({ page }) => {
         await startTimeAt(page, TODAY, '10:00');
     });
@@ -164,6 +171,7 @@ test.describe('le logo, une fenêtre ouverte', () => {
 });
 
 test("l'icône de l'onglet se recharge quand le système change de thème", async ({ page, request }) => {
+    await startTimeAt(page, TODAY, '10:00');
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto(`/${DATE}`);
     const icon = page.locator('head link[rel="icon"][type="image/svg+xml"]');
@@ -175,4 +183,47 @@ test("l'icône de l'onglet se recharge quand le système change de thème", asyn
 
     await page.emulateMedia({ colorScheme: 'light' });
     await expect(icon).toHaveAttribute('href', '/favicon.svg?theme=light');
+});
+
+test.describe('le logo de Noël', () => {
+    test.beforeEach(async ({ page }) => {
+        await startTimeAt(page, CHRISTMAS, '10:00');
+    });
+
+    for (const { scheme, name } of THEMES) {
+        test(`dans les barres de la journée et des réglages, en thème ${name}`, async ({ page }, testInfo) => {
+            await page.emulateMedia({ colorScheme: scheme });
+
+            await page.goto(`/${DATE}`);
+            // Le décor déborde sans rien pousser : le logo garde sa hauteur et sa couleur.
+            await expectLogo(page.getByRole('banner').getByRole('img', { name: 'DayTrack' }), 28);
+            await expectPart(page.getByRole('banner'), testInfo, `noel-journee-${name}.png`);
+            await expectAccessible(page);
+
+            await page.goto('/reglages');
+            await expectPart(page.getByRole('banner'), testInfo, `noel-reglages-${name}.png`);
+            await expectAccessible(page);
+
+            // Effacé comme dans toute autre capture, il redonne le logo de l'année.
+            await withoutChristmas(page);
+            await expectPart(page.getByRole('banner'), testInfo, `reglages-annee-${name}.png`);
+        });
+    }
+
+    test("l'onglet porte le bonnet, servi en SVG et en PNG", async ({ page, request }) => {
+        await page.goto(`/${DATE}`);
+
+        await expect(page.locator('head link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute(
+            'href',
+            '/favicon-noel.svg',
+        );
+        await expect(page.locator('head link[rel="icon"][type="image/png"]')).toHaveAttribute(
+            'href',
+            '/favicon-noel-32.png',
+        );
+        const svg = await request.get('/favicon-noel.svg');
+        expect(svg.headers()['content-type']).toContain('image/svg+xml');
+        const png = await request.get('/favicon-noel-32.png');
+        expect(png.headers()['content-type']).toContain('image/png');
+    });
 });

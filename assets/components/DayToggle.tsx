@@ -9,15 +9,17 @@ export interface DayToggleProps extends Omit<
     /** Son nom, pour le lecteur d'écran : « Lundi ». */
     name: string;
     pressed: boolean;
+    /** Il prend la largeur de sa colonne, celle du champ de son objectif dans les réglages. */
+    stretch?: boolean;
 }
 
 /**
  * Un jour de la semaine qu'on choisit : sa lettre dans un carré de la hauteur d'un contrôle,
- * plein à la couleur du bouton principal quand il est choisi. Les jours travaillés des
- * réglages, et les jours d'une récurrence.
+ * plein à la couleur du bouton principal quand il est choisi. Les jours d'une récurrence, et
+ * les jours travaillés des réglages, où il s'élargit au-dessus de son objectif.
  */
 export const DayToggle = forwardRef<HTMLButtonElement, DayToggleProps>(function DayToggle(
-    { letter, name, pressed, ...button },
+    { letter, name, pressed, stretch = false, ...button },
     ref,
 ) {
     return (
@@ -26,7 +28,7 @@ export const DayToggle = forwardRef<HTMLButtonElement, DayToggleProps>(function 
             type="button"
             aria-pressed={pressed}
             aria-label={name}
-            className="size-ctl flex-none cursor-pointer rounded-2 border border-line-strong bg-bg-raise text-sm font-semibold text-ink-2 transition-colors hover:bg-bg-hover aria-pressed:border-btn aria-pressed:bg-btn aria-pressed:text-on-btn aria-pressed:hover:border-btn-hover aria-pressed:hover:bg-btn-hover"
+            className={`${stretch ? 'h-ctl w-full' : 'size-ctl'} flex-none cursor-pointer rounded-2 border border-line-strong bg-bg-raise text-sm font-semibold text-ink-2 transition-colors hover:bg-bg-hover aria-pressed:border-btn aria-pressed:bg-btn aria-pressed:text-on-btn aria-pressed:hover:border-btn-hover aria-pressed:hover:bg-btn-hover`}
             {...button}
         >
             {letter}

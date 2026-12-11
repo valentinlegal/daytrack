@@ -6,7 +6,7 @@ import { Logo } from './icons';
  * Le logo des barres : il mène à aujourd'hui, comme l'accueil d'un site. Un clic pour un
  * nouvel onglet reste au navigateur.
  */
-export function LogoLink({ onOpen }: { onOpen: () => void }) {
+export function LogoLink({ christmas, onOpen }: { christmas: boolean; onOpen: () => void }) {
     const onClick = (event: MouseEvent) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey) {
             return;
@@ -17,7 +17,7 @@ export function LogoLink({ onOpen }: { onOpen: () => void }) {
 
     return (
         <a href="/" aria-label="DayTrack, aller à aujourd'hui" className="flex rounded-1" onClick={onClick}>
-            <Logo />
+            <Logo christmas={christmas} />
         </a>
     );
 }

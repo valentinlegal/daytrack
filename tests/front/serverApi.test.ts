@@ -139,7 +139,7 @@ describe('le client du serveur', () => {
             body: { a: '€'.repeat(22_000) },
             keepalive: true,
         });
-        await server.request('PUT', '/api/settings/habitual-objective', readers, { body: { objective: 450 } });
+        await server.request('PUT', '/api/settings/habitual-objective/1', readers, { body: { objective: 450 } });
 
         expect(exchanges.map(({ init }) => init?.keepalive)).toEqual([true, false, undefined]);
     });

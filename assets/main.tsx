@@ -33,9 +33,9 @@ function readConfig(root: HTMLElement): AppConfig {
 
     return {
         screen: screen === 'settings' ? 'settings' : 'day',
+        timezone,
         day: {
             date,
-            timezone,
             // « 1 2 3 4 5 » ; vide si aucun jour n'est travaillé. Lus comme ceux d'une journée.
             workingDays: readWeekdays((workingDays ?? '').split(' ').filter(Boolean).map(Number)),
         },

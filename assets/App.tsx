@@ -11,11 +11,14 @@ import {
     useBrowserArrows,
     WELCOME,
 } from './address';
+import { isChristmas, useTabIcon } from './christmas';
 import { TooltipProvider } from './components/Tooltip';
+import { isoWeekday } from './day/calendar';
 import { httpCalendarApi } from './day/calendarApi';
 import { httpDayApi } from './day/dayApi';
 import { type DayConfig, DayScreen } from './day/DayScreen';
 import { screenMemory } from './day/screenMemory';
+import { useUserMoment } from './day/useUserMoment';
 import { FavoriteList } from './favorites/favoriteList';
 import { httpFavoritesApi } from './favorites/favoritesApi';
 import { tabStorage } from './grid/tabStore';
@@ -26,7 +29,7 @@ import type { TicketInfo } from './jira/ticketInfo';
 import { TicketsProvider } from './jira/TicketsContext';
 import { TokenBanner } from './jira/TokenBanner';
 import { WelcomeScreen } from './jira/WelcomeScreen';
-import { httpSettingsApi } from './settings/settingsApi';
+import { httpSettingsApi, objectiveOf } from './settings/settingsApi';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { useStore } from './useStore';
 import { LeftOutBanner } from './v1/LeftOutBanner';
@@ -37,6 +40,8 @@ import { hasLeftOut, NOTHING_LEFT_OUT, type V1LeftOut } from './v1/v1ImportApi';
 export interface AppConfig {
     /** L'écran de l'adresse : la journée, ou les réglages (/reglages). */
     readonly screen: 'day' | 'settings';
+    /** Le fuseau de l'utilisateur, celui du serveur (DAYTRACK_TIMEZONE). */
+    readonly timezone: string;
     readonly day: DayConfig;
     readonly jira: JiraStatusSnapshot;
     /** L'ancien fichier de la v1, tant qu'il est là. */
@@ -61,7 +66,7 @@ export function App({ config }: { config: AppConfig }) {
     const jiraApi = useMemo(() => httpJiraApi(), []);
     const settingsApi = useMemo(() => httpSettingsApi(), []);
     const readHabitual = useCallback(
-        () => settingsApi.read().then((settings) => settings.habitualObjective),
+        (date: string) => settingsApi.read().then((settings) => objectiveOf(settings, isoWeekday(date))),
         [settingsApi],
     );
     const status = useMemo(() => new JiraStatus(jiraApi, config.jira), [jiraApi, config.jira]);
@@ -78,6 +83,10 @@ export function App({ config }: { config: AppConfig }) {
     const memory = useMemo(() => screenMemory(storage), [storage]);
     const favorites = useMemo(() => new FavoriteList(httpFavoritesApi(undefined, learn)), [learn]);
     const jira = useStore(status);
+    // Un seul moment pour toute la page : le jour du logo est celui de la journée.
+    const moment = useUserMoment(config.timezone);
+    const christmas = isChristmas(moment.date);
+    useTabIcon(christmas);
     const [screen, setScreen] = useState<Screen>(() =>
         config.screen === 'settings'
             ? { name: 'settings', back: memory.settingsBack() ?? config.day.date, token: false }
@@ -185,6 +194,7 @@ export function App({ config }: { config: AppConfig }) {
                     />
                 ) : screen.name === 'settings' ? (
                     <SettingsScreen
+                        christmas={christmas}
                         jiraApi={jiraApi}
                         settingsApi={settingsApi}
                         backDate={screen.back}
@@ -230,6 +240,8 @@ export function App({ config }: { config: AppConfig }) {
                             <DayScreen
                                 key={screen.date}
                                 config={{ ...config.day, date: screen.date }}
+                                moment={moment}
+                                christmas={christmas}
                                 api={api}
                                 calendarApi={calendarApi}
                                 storage={storage}

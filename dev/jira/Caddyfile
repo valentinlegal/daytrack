@@ -5,12 +5,20 @@
 	skip_install_trust
 	frankenphp
 
-	# Les deux autorités se règlent comme « local » dans frankenphp/Caddyfile. « local »,
-	# celle de localhost, est partagée avec l'application (volume caddy_data) : réglée
-	# autrement ici, l'un des deux la renouvellerait à sa façon.
+	# « local », l'autorité de localhost, est celle de l'application, réglée comme dans
+	# frankenphp/Caddyfile : elle l'a fabriquée dans le volume que les deux partagent
+	# (caddy_data). « jira », que Caddy fabrique, n'a la confiance que de l'application
+	# (JIRA_CA_FILE) : son intermédiaire d'un an, renouvelé 73 jours avant sa fin, contient
+	# toujours le certificat de 72 jours.
 	pki {
 		ca local {
-			intermediate_lifetime 365d
+			root {
+				cert /data/daytrack/authority/root.crt
+			}
+			intermediate {
+				cert /data/daytrack/authority/intermediate.crt
+				key /data/daytrack/authority/intermediate.key
+			}
 		}
 		ca jira {
 			intermediate_lifetime 365d

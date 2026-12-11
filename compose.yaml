@@ -12,6 +12,9 @@ services:
       target: dev
     image: daytrack-v2-dev
     container_name: daytrack-v2-app
+    # L'autorité de localhost fabriquée avant Caddy, comme dans l'image publiée
+    # (frankenphp/daytrack-authority.sh), puis la commande de l'image, telle quelle.
+    command: ["sh", "-c", "sh frankenphp/daytrack-authority.sh && exec docker-php-entrypoint --config /etc/frankenphp/Caddyfile --adapter caddyfile"]
     ports:
       - "127.0.0.1:8443:8443"
     volumes:

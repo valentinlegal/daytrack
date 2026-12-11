@@ -58,7 +58,7 @@ async function recordLayout(page: Page): Promise<void> {
  */
 async function recordedLayout(page: Page, jiraAnswered: Promise<unknown>): Promise<string[]> {
     await jiraAnswered;
-    await expect(page.getByRole('textbox', { name: 'Objectif habituel' })).toHaveValue('7h30');
+    await expect(page.getByRole('textbox', { name: 'Objectif du lundi' })).toHaveValue('7h30');
     await expect(page.getByRole('button', { name: 'Teinte de Story, vert' })).toBeVisible();
     // Une image encore, pour qu'un dernier changement y soit noté.
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -137,6 +137,6 @@ test.describe('quand une lecture échoue', () => {
             "DayTrack n'a pas pu afficher les réglages. Rechargez la page.",
         );
         await expect(page.getByLabel('Adresse de Jira')).toHaveValue('');
-        await expect(page.getByRole('textbox', { name: 'Objectif habituel' })).toHaveValue('7h30');
+        await expect(page.getByRole('textbox', { name: 'Objectif du lundi' })).toHaveValue('7h30');
     });
 });

@@ -67,19 +67,16 @@ export function RowLabel({
     label,
     help,
     helpId,
-    hidden = false,
 }: {
     id?: string;
     label: string;
     help?: string;
     /** L'identifiant de l'aide, que le contrôle désigne (aria-describedby). */
     helpId?: string;
-    hidden?: boolean;
 }) {
     return (
         <div className="flex min-w-0 flex-col gap-1">
-            {/* Masqué au lecteur d'écran quand le contrôle porte déjà ce nom (le pas à pas). */}
-            <span id={id} aria-hidden={hidden || undefined} className="text-md font-semibold text-ink">
+            <span id={id} className="text-md font-semibold text-ink">
                 {label}
             </span>
             {help !== undefined && (

@@ -20,11 +20,12 @@
 # relance, en quelques secondes : avant d'essayer l'application.
 #
 # Un worktree git a sa propre copie de l'environnement, à côté de celle du dossier
-# principal : ses conteneurs, ses ports et son image, ses bases étant déjà dans son
-# dossier. Le script la règle dans « compose.override.yaml », que Compose lit tout seul :
-# toute commande lancée dans le worktree vise alors sa copie. Trois copies au plus, en
-# plus de celle du dossier principal : chacune prend environ 550 Mo de mémoire. Ce
-# réglage tient la place de la copie ; « --stop » arrête la copie et rend sa place.
+# principal : ses conteneurs, ses ports et son image, ses bases et la clé de son jeton
+# Jira étant déjà dans son dossier. Le script la règle dans « compose.override.yaml »,
+# que Compose lit tout seul : toute commande lancée dans le worktree vise alors sa
+# copie. Trois copies au plus, en plus de celle du dossier principal : chacune prend
+# environ 550 Mo de mémoire. Ce réglage tient la place de la copie ; « --stop » arrête
+# la copie et rend sa place.
 #
 #   bin/setup
 #   bin/setup --restart
@@ -38,6 +39,8 @@ COMPOSE="docker compose"
 
 MAX_COPIES=3
 OVERRIDE=compose.override.yaml
+ENV_LOCAL=.env.dev.local
+KEY_FILE=var/dev/installation.key
 
 restart_only=false
 stop_only=false
@@ -260,6 +263,36 @@ fi
 step 'Conteneurs'
 mkdir -p db var
 $COMPOSE up -d --wait --wait-timeout 300
+
+# La clé du jeton Jira d'un worktree vit dans son dossier, comme sa base : sa copie peut
+# changer, pas sa clé. Le réglage ne l'y cherche qu'une fois reprise celle du volume de
+# la copie, qui a pu chiffrer un jeton : d'ici là, l'application garde celle du volume.
+# Le dossier principal aussi, qui ne change jamais de copie.
+if in_worktree; then
+    step 'Clé du jeton Jira'
+    if grep -qs '^DAYTRACK_KEY_FILE=' "$ENV_LOCAL"; then
+        echo "Réglée dans $ENV_LOCAL."
+    else
+        # Dans le conteneur : il écrit dans var/ en administrateur, et voit une clé
+        # qu'il y a déjà posée, pour ne jamais la remplacer.
+        $COMPOSE exec -T app sh -c '
+            if [ -e "$1" ]; then
+                echo "Déjà dans le dossier."
+            elif [ -s /data/daytrack/installation.key ]; then
+                mkdir -p -m 700 "$(dirname "$1")" && cp -p /data/daytrack/installation.key "$1" \
+                    && echo "Reprise du volume de la copie."
+            else
+                echo "Aucune : DayTrack la créera au premier besoin."
+            fi' sh "$KEY_FILE"
+        # La ligne vide d'abord : un fichier sans saut de ligne final collerait le
+        # commentaire à sa dernière valeur, et Symfony le refuserait tout entier.
+        {
+            echo
+            echo "# Écrit par bin/setup : la clé du jeton Jira de ce worktree, dans son dossier."
+            echo "DAYTRACK_KEY_FILE=%kernel.project_dir%/$KEY_FILE"
+        } >> "$ENV_LOCAL"
+    fi
+fi
 
 step 'Base de données'
 console doctrine:migrations:migrate --allow-no-migration

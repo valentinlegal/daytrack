@@ -10,7 +10,9 @@
 #     les journées perdues.
 #  3. Il retire le jeton de ce que reçoit l'application qui sert les pages :
 #     seule la reprise le lit, une seule fois.
-#  4. Il choisit le certificat : celui de DayTrack, qui tient au réveil (Caddyfile), si
+#  4. Il fabrique l'autorité de DayTrack, limitée à localhost, au premier démarrage
+#     (daytrack-authority.sh).
+#  5. Il choisit le certificat : celui de DayTrack, qui tient au réveil (Caddyfile), si
 #     SERVER_NAME ne nomme que localhost et ses sous-domaines, celui que choisit Caddy
 #     sinon — Let's Encrypt pour un vrai domaine, comme le proposait la v1.
 #
@@ -71,6 +73,8 @@ php bin/console daytrack:import-v1
 
 unset JIRA_BASE_URL JIRA_USER_EMAIL JIRA_API_TOKEN JIRA_TICKET_TYPES
 export DAYTRACK_OLD_COMPOSE="$old_compose"
+
+daytrack-authority
 
 # Tout autre nom, et une adresse sans nom comme « :80 », gardent ce que fait Caddy.
 certificate='local'

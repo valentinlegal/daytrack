@@ -95,7 +95,7 @@ Le Daily, le déjeuner, le point d'un mardi sur deux : réglés une fois dans le
   <img src=".github/assets/jour-nuit.png" alt="L'écran Journée, à moitié en thème clair et à moitié en thème sombre : la grille, ses blocs de temps par ticket, et les chiffres du jour en haut.">
 </p>
 
-**Vos chiffres du jour, de jour comme de nuit.** Le temps travaillé, le reste, le solde et l'heure de fin prévue, pauses déduites. En clair ou en sombre, avec vos jours travaillés, votre objectif habituel et vos couleurs par type de ticket.
+**Vos chiffres du jour, de jour comme de nuit.** Le temps travaillé, le reste, le solde et l'heure de fin prévue, pauses déduites. En clair ou en sombre, avec vos jours travaillés, l'objectif de chacun et vos couleurs par type de ticket.
 
 ## Installer
 
@@ -108,27 +108,60 @@ docker compose up -d --wait
 
 DayTrack répond sur <https://localhost>, à votre machine seulement, et vous propose de relier Jira. Votre jeton reste chez vous, chiffré, et ne part que vers Jira.
 
-Le certificat est fabriqué sur votre machine : le navigateur vous avertit tant que vous ne l'avez pas approuvé.
+Le certificat est fabriqué sur votre machine, et ne vaut que pour localhost : votre navigateur le refuserait pour tout autre site. Il vous avertit tant que vous ne l'avez pas approuvé.
 
 <details>
 <summary>Approuver le certificat</summary>
 
+Vous aviez déjà approuvé un certificat « Caddy Local Authority » pour DayTrack, sur macOS ou Windows ? Il valait pour tous les sites : retirez-le d'abord.
+
 ```bash
-docker compose cp daytrack:/data/caddy/pki/authorities/local/root.crt daytrack.crt
+docker compose cp daytrack:/data/daytrack/previous-root.crt daytrack-ancien.crt
 ```
 
 Puis, selon votre système :
 
 ```bash
 # macOS
-sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain daytrack.crt
+sudo security remove-trusted-cert -d daytrack-ancien.crt
 
-# Linux (Debian, Ubuntu)
-sudo cp daytrack.crt /usr/local/share/ca-certificates/daytrack.crt && sudo update-ca-certificates
+# Windows, dans PowerShell en administrateur
+certutil -delstore ROOT (Get-PfxCertificate daytrack-ancien.crt).Thumbprint
+```
+
+Sous Linux, vous aviez approuvé un certificat de DayTrack pour tout le système ? Ni Chrome ni Firefox ne le lisent, mais les outils en ligne de commande s'y fient : retirez-le.
+
+```bash
+sudo rm /usr/local/share/ca-certificates/daytrack.crt && sudo update-ca-certificates --fresh
+```
+
+Pour approuver le certificat de DayTrack :
+
+```bash
+docker compose cp daytrack:/data/daytrack/authority/root.crt daytrack.crt
+```
+
+Puis, selon votre système :
+
+```bash
+# macOS
+sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain daytrack.crt
 
 # Windows, dans un terminal administrateur
 certutil -addstore -f ROOT daytrack.crt
 ```
+
+Sous Linux (Debian, Ubuntu), chaque navigateur a ses propres certificats. Pour Chrome ou Chromium, sauf en snap ou en Flatpak, après l'avoir ouvert une fois :
+
+```bash
+sudo apt install libnss3-tools
+db=~/.pki/nssdb; [ -d "$db" ] || db=~/.local/share/pki/nssdb
+certutil -d "sql:$db" -A -t C,, -n DayTrack -i daytrack.crt
+```
+
+Puis relancez le navigateur.
+
+Pour Firefox : dans ses paramètres, Vie privée et sécurité, cliquez sur « Gérer les certificats ». Dans l'onglet « Autorités », cliquez sur « Importer… », choisissez `daytrack.crt` et cochez « Confirmer cette AC pour identifier des sites web ».
 
 </details>
 

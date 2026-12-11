@@ -5,7 +5,7 @@ import { GeneralError } from '../components/Field';
 import { MESSAGE_DURATION, Toast } from '../components/Toast';
 import type { FavoriteList } from '../favorites/favoriteList';
 import type { SelectionActions } from '../grid/actions';
-import { minuteOn } from '../grid/clock';
+import { minuteOn, type UserMoment } from '../grid/clock';
 import type { DayApi } from '../grid/daySession';
 import { tabMemory } from '../grid/daySession';
 import { DaySessions } from '../grid/daySessions';
@@ -47,7 +47,6 @@ import { useSendToJira } from './useSendToJira';
 import { useSideWidth } from './useSideWidth';
 import { useTicketTitles } from './useTicketTitles';
 import { initialRecurrence, linkedRecurrence } from './recurrenceDraft';
-import { useUserMoment } from './useUserMoment';
 import { useOpenWindows, useWindowFlush } from './useWindowFlush';
 import { useWorkingDays } from './workingDays';
 
@@ -58,8 +57,6 @@ const NO_RECURRENCES: ReadonlyMap<string, Recurrence> = new Map();
 export interface DayConfig {
     /** Le jour de l'adresse, « AAAA-MM-JJ ». */
     readonly date: string;
-    /** Le fuseau de l'utilisateur, celui du serveur (DAYTRACK_TIMEZONE). */
-    readonly timezone: string;
     /**
      * Les jours travaillés des réglages au chargement de la page, en jours de la semaine
      * ISO : chaque journée lue les redit ensuite.
@@ -75,6 +72,8 @@ export interface DayConfig {
  */
 export function DayScreen({
     config,
+    moment,
+    christmas,
     api,
     calendarApi,
     storage,
@@ -90,13 +89,17 @@ export function DayScreen({
     onSendingChange,
 }: {
     config: DayConfig;
+    /** Le jour et l'heure de l'utilisateur, que l'application suit minute par minute (useUserMoment). */
+    moment: UserMoment;
+    /** Le logo de la barre aux couleurs de Noël (christmas.ts). */
+    christmas: boolean;
     api: DayApi;
     /** Les marques du calendrier ; sans elle, le calendrier n'en porte aucune. */
     calendarApi?: CalendarApi | undefined;
     storage: TabStorage;
     favorites: FavoriteList;
-    /** L'objectif habituel des réglages, relu quand la fenêtre Objectif du jour s'ouvre. */
-    readHabitual?: (() => Promise<number>) | undefined;
+    /** L'objectif habituel des réglages pour le jour de cette date, relu quand la fenêtre Objectif du jour s'ouvre. */
+    readHabitual?: ((date: string) => Promise<number>) | undefined;
     /** Ce qui enregistre la journée avant de la quitter pour les réglages ; la promesse dit si c'est fait (useLeaveDay). */
     leaveRef?: RefObject<() => Promise<boolean>>;
     /** Ce que la journée fait des flèches du navigateur, que l'application écoute. */
@@ -119,7 +122,6 @@ export function DayScreen({
 }) {
     const sessions = useMemo(() => new DaySessions(api, tabMemory(storage)), [api, storage]);
     const memory = useMemo(() => screenMemory(storage), [storage]);
-    const moment = useUserMoment(config.timezone);
     const { sideRef, side } = useSideWidth();
     // La grille se place une fois, à l'ouverture de l'écran, sur le jour de l'adresse.
     const { scrollerRef, visibleTop } = useGridScroll(minuteOn(config.date, moment), memory);
@@ -262,6 +264,7 @@ export function DayScreen({
         >
             <div className="relative flex min-w-0 flex-1 flex-col">
                 <DayBar
+                    christmas={christmas}
                     title={dayTitle(date)}
                     figures={figures}
                     previousTip={dayLabel(previousDay)}

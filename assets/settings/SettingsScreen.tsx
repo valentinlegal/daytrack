@@ -12,7 +12,7 @@ import { REPOSITORY } from '../version/versionApi';
 import { AppearanceSection } from './AppearanceSection';
 import { DaySection, type ObjectiveField } from './DaySection';
 import type { SettingsApi } from './settingsApi';
-import { SettingsEditor } from './settingsEditor';
+import { objectiveUnsaved, SettingsEditor } from './settingsEditor';
 import { TypesSection } from './TypesSection';
 
 /** L'année de la première version publiée de DayTrack 2. */
@@ -25,6 +25,7 @@ const FIRST_YEAR = 2026;
  * message sous le champ, comme une section Jira modifiée, qui le dit à sa place.
  */
 export function SettingsScreen({
+    christmas,
     jiraApi,
     settingsApi,
     backDate,
@@ -34,6 +35,8 @@ export function SettingsScreen({
     onLinked,
     onBack,
 }: {
+    /** Le logo de la barre aux couleurs de Noël (christmas.ts). */
+    christmas: boolean;
     jiraApi: JiraApi;
     settingsApi: SettingsApi;
     /** Le jour où ramène « Retour à la journée ». */
@@ -99,7 +102,7 @@ export function SettingsScreen({
             // L'objectif montré n'a pas pu s'enregistrer, même de nouveau : la journée se
             // lirait avec un autre. Les jours et les teintes, eux, sont revenus à ce que
             // le serveur tient.
-            const objectiveKept = committed && editor.current().errors.objective === undefined;
+            const objectiveKept = committed && !objectiveUnsaved(editor.current());
             // Les deux se disent, et le curseur va au premier sur la page, la section Jira.
             if (jiraRef.current?.retain(outcome) === true) {
                 return false;
@@ -202,6 +205,7 @@ export function SettingsScreen({
             <header className="sticky top-0 z-(--z-sel) flex h-bar items-center border-b border-line bg-bg">
                 <div className="flex w-side flex-none items-center gap-3 self-stretch px-5 text-lg font-bold max-lg:w-side-narrow">
                     <LogoLink
+                        christmas={christmas}
                         onOpen={() => {
                             leave(() => {
                                 window.location.assign('/');

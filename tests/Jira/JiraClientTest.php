@@ -293,6 +293,9 @@ final class JiraClientTest extends TestCase
 
     public function testQuatreEcrituresAuPlusPartentEnsembleEtUnRalentissementEstAttendu(): void
     {
+        // Typé à la main : PHPStan ne suit pas ce compteur modifié par référence, et n'y
+        // verrait que 0 ou 1.
+        /** @var int $running */
         $running = 0;
         $most = 0;
         $calls = 0;

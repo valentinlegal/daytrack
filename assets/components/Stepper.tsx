@@ -1,16 +1,11 @@
-import { type ComponentProps, useId } from 'react';
+import { type ComponentProps, type ComponentPropsWithoutRef, forwardRef, useId } from 'react';
 
 import { Button } from './Button';
-import { FIELD_INPUT, FieldError } from './Field';
+import { FIELD_BOX, FIELD_INPUT, FieldError } from './Field';
 import { MinusIcon, PlusIcon } from './icons';
 
 export interface StepperProps extends Omit<ComponentProps<'input'>, 'id' | 'className'> {
     label: string;
-    /**
-     * Le libellé n'est lu que par le lecteur d'écran : la page l'affiche déjà ailleurs,
-     * comme l'objectif habituel des réglages, nommé dans la colonne de gauche de sa ligne.
-     */
-    hideLabel?: boolean;
     /** Le libellé des boutons, pour le lecteur d'écran : « Enlever 15 minutes ». */
     decreaseLabel: string;
     increaseLabel: string;
@@ -25,14 +20,12 @@ export interface StepperProps extends Omit<ComponentProps<'input'>, 'id' | 'clas
  */
 export function Stepper({
     label,
-    hideLabel = false,
     decreaseLabel,
     increaseLabel,
     onDecrease,
     onIncrease,
     error = null,
     'aria-describedby': describedBy,
-    onKeyDown,
     ...props
 }: StepperProps) {
     const id = useId();
@@ -42,30 +35,19 @@ export function Stepper({
 
     return (
         <div className="flex flex-col gap-2">
-            <label htmlFor={id} className={hideLabel ? 'sr-only' : 'text-sm font-semibold text-ink-2'}>
+            <label htmlFor={id} className="text-sm font-semibold text-ink-2">
                 {label}
             </label>
             <div className="flex gap-2">
                 <Button iconOnly className="h-field w-field" aria-label={decreaseLabel} onClick={onDecrease}>
                     <MinusIcon />
                 </Button>
-                <input
+                <StepperInput
                     id={id}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-invalid={error === null ? undefined : true}
+                    invalid={error !== null}
                     aria-describedby={description}
-                    className={`${FIELD_INPUT} w-full text-center font-mono text-lg font-semibold`}
-                    onKeyDown={(event) => {
-                        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                            event.preventDefault();
-                            (event.key === 'ArrowUp' ? onIncrease : onDecrease)();
-                        } else {
-                            onKeyDown?.(event);
-                        }
-                    }}
+                    onDecrease={onDecrease}
+                    onIncrease={onIncrease}
                     {...props}
                 />
                 <Button iconOnly className="h-field w-field" aria-label={increaseLabel} onClick={onIncrease}>
@@ -76,3 +58,45 @@ export function Stepper({
         </div>
     );
 }
+
+export interface StepperInputProps extends Omit<
+    ComponentPropsWithoutRef<'input'>,
+    'type' | 'className' | 'aria-invalid'
+> {
+    onDecrease: () => void;
+    onIncrease: () => void;
+    /** Refusé : le champ passe en erreur ; son refus se dit à côté, qu'il désigne (aria-describedby). */
+    invalid: boolean;
+    /** Sous un jour des réglages : en 12 px, sans marge, pour tenir dans sa colonne. */
+    small?: boolean;
+}
+
+/**
+ * Le champ du pas à pas, seul : une durée qui se tape, et que ↓ et ↑ changent d'un pas. Le
+ * pas à pas l'encadre de − et + ; sous chaque jour des réglages, il va sans eux.
+ */
+export const StepperInput = forwardRef<HTMLInputElement, StepperInputProps>(function StepperInput(
+    { onDecrease, onIncrease, invalid, small = false, onKeyDown, ...props },
+    ref,
+) {
+    return (
+        <input
+            ref={ref}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={invalid || undefined}
+            className={`${small ? `h-field ${FIELD_BOX} text-sm` : `${FIELD_INPUT} text-lg`} w-full text-center font-mono font-semibold`}
+            onKeyDown={(event) => {
+                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    (event.key === 'ArrowUp' ? onIncrease : onDecrease)();
+                } else {
+                    onKeyDown?.(event);
+                }
+            }}
+            {...props}
+        />
+    );
+});

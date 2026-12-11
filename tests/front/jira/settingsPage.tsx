@@ -10,7 +10,12 @@ export const CONNECTED: CheckResult = { status: 'connected', account: STORED.acc
 
 /** Les réglages de la journée, que ces tests ne changent pas. */
 const SETTINGS: SettingsApi = {
-    read: () => Promise.resolve({ habitualObjective: 450, workingDays: [1, 2, 3, 4, 5], issueTypes: [] }),
+    read: () =>
+        Promise.resolve({
+            objectives: [450, 450, 450, 450, 450, 450, 450],
+            workingDays: [1, 2, 3, 4, 5],
+            issueTypes: [],
+        }),
     setHabitualObjective: () => Promise.reject(new Error('L’objectif ne change pas ici.')),
     setWorkingDay: () => Promise.reject(new Error('Les jours ne changent pas ici.')),
     recolor: () => Promise.reject(new Error('Les teintes ne changent pas ici.')),
@@ -45,6 +50,7 @@ export class SettingsPage {
         await act(async () => {
             this.root.render(
                 <SettingsScreen
+                    christmas={false}
                     jiraApi={this.jira}
                     settingsApi={SETTINGS}
                     backDate="2026-10-06"

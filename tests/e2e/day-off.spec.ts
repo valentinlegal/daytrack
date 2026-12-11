@@ -49,7 +49,7 @@ test('mis à 0h00, le jour se ferme et se grise sans que les flèches le sautent
     await objectiveButton(page).click();
     await objectiveWindow(page).getByLabel('Durée à travailler').fill('0h00');
     await expect(
-        objectiveWindow(page).getByText('Jour non travaillé. Les autres jours gardent votre objectif habituel.'),
+        objectiveWindow(page).getByText('Jour non travaillé. Les autres jours gardent leur objectif habituel.'),
     ).toBeVisible();
     await objectiveWindow(page).getByRole('button', { name: 'Enregistrer' }).click();
     await expect(objectiveWindow(page)).toHaveCount(0);

@@ -460,8 +460,7 @@ final class RecurrenceForecastTest extends WebTestCase
     {
         $this->linkJira();
         [$daily] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 420]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(420);
         $rows = $this->dayRows();
 
         [$status, $sent] = $this->send('POST', '/api/days/'.self::THURSDAY.'/send', ['version' => self::intAt($this->day(self::THURSDAY), 'version')]);
@@ -1256,8 +1255,7 @@ final class RecurrenceForecastTest extends WebTestCase
 
     public function testUnObjectifHabituelA0h00NeRetireRien(): void
     {
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 0]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(0);
         [$daily, $day] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
         [, $chosen] = $this->putObjective(self::intAt($day, 'version'), 120);
 

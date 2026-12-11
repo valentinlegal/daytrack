@@ -393,8 +393,7 @@ final class DayApiTest extends WebTestCase
         self::assertSame(200, $status);
         self::assertSame(450, $day['objective']);
 
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 480]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(480);
 
         self::assertSame(480, $this->day()['objective'], 'Il suit l\'habituel, comme un jour jamais touché.');
     }
@@ -402,8 +401,7 @@ final class DayApiTest extends WebTestCase
     public function testUnObjectifChoisiAutreQueLHabituelNeSuitPasLHabituel(): void
     {
         $this->putObjective(0, 360);
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 480]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(480);
 
         self::assertSame(360, $this->day()['objective']);
     }
@@ -412,27 +410,25 @@ final class DayApiTest extends WebTestCase
     {
         // Un onglet resté ouvert propose 7h30, alors que l'habituel est passé à 8h00 : 7h30
         // est un choix pour ce jour-là.
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 480]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(480);
         $this->putObjective(0, 450);
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 510]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(510);
 
         self::assertSame(450, $this->day()['objective']);
     }
 
     public function testUnJourRevenuALHabituelPuisSaisiPuisVideReprendLHabituelDuMoment(): void
     {
-        $this->putObjective(0, 360);
-        $this->putObjective(1, 450);
-        $this->write(2, [self::work('09:00', '09:15', 'SHOP-482')]);
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 480]);
-        self::assertSame(200, $status);
-        self::assertSame(450, $this->day()['objective'], 'Saisi, il garde l\'objectif sous lequel il a été saisi.');
+        $monday = '2026-10-05';
+        $this->putObjective(0, 360, $monday);
+        $this->putObjective(1, 450, $monday);
+        $this->write(2, [self::work('09:00', '09:15', 'SHOP-482')], $monday);
+        $this->putHabitualObjective(1, 480);
+        self::assertSame(450, $this->day($monday)['objective'], 'Passé et saisi, il garde l\'objectif sous lequel il a été saisi.');
 
-        $this->write(3, [self::clear('09:00', '09:15')]);
+        $this->write(3, [self::clear('09:00', '09:15')], $monday);
 
-        self::assertSame(480, $this->day()['objective']);
+        self::assertSame(480, $this->day($monday)['objective']);
     }
 
     public function testUnJourPrendLObjectifHabituelASaPremiereSaisieEtLeGarde(): void

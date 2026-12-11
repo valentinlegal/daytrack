@@ -7,8 +7,8 @@ import { connectedLine } from './jira';
 import { SAMPLE_SETTINGS } from './settings';
 
 /**
- * La page Réglages : l'objectif habituel, les jours travaillés, la teinte des types et le
- * thème, qui s'appliquent sans bouton ; sa barre qui reste en haut ; et les teintes
+ * La page Réglages : les jours travaillés et l'objectif de chacun, la teinte des types et
+ * le thème, qui s'appliquent sans bouton ; sa barre qui reste en haut ; et les teintes
  * partout où un ticket s'affiche.
  *
  * Les réglages sont servis à la page (tests/e2e/settings.ts) : aucun parcours ne change
@@ -21,17 +21,20 @@ const day = daysFrom('2024-09-02');
 
 const SUPPORT = SAMPLE_SETTINGS.issueTypes[4]?.id ?? '';
 
-/** L'aide de l'objectif habituel, que le lecteur d'écran dit avec le champ, avant un refus. */
+/** L'aide des jours travaillés, que le lecteur d'écran dit avec chaque objectif, avant un refus. */
 const HELP =
-    "Temps à travailler chaque jour, hors pauses. Pour un jour précis, cliquez sur l'objectif au-dessus de la grille.";
+    "Sous chaque jour travaillé, son objectif, hors pauses. Pour une seule date, cliquez sur l'objectif au-dessus de la grille. Les autres jours ne sont jamais marqués incomplets.";
 
 async function openSettings(page: Page): Promise<void> {
     await page.goto('/reglages');
     await expect(page.getByRole('button', { name: 'Teinte de Story, vert' })).toBeVisible();
 }
 
-function objective(page: Page): Locator {
-    return page.getByRole('textbox', { name: 'Objectif habituel' });
+/** Le champ de l'objectif d'un jour, sous son bouton : le lundi, sauf mention. */
+function objective(page: Page, day = 'lundi'): Locator {
+    return page
+        .getByRole('group', { name: 'Objectif de chaque jour travaillé' })
+        .getByRole('textbox', { name: `Objectif du ${day}` });
 }
 
 function workingDay(page: Page, name: string): Locator {
@@ -39,21 +42,34 @@ function workingDay(page: Page, name: string): Locator {
 }
 
 test.describe('les réglages de la journée', () => {
-    test('montrent l’objectif habituel, les jours, les types et le thème, et se lisent au clavier', async ({
+    test('montrent les jours, l’objectif de chacun, les types et le thème, et se lisent au clavier', async ({
         page,
     }) => {
         await openSettings(page);
 
-        await expect(objective(page)).toHaveValue('7h30');
-        await expect(objective(page), 'L’aide « hors pauses » est lue avec le champ.').toHaveAccessibleDescription(
-            HELP,
-        );
         for (const name of ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi']) {
             await expect(workingDay(page, name)).toHaveAttribute('aria-pressed', 'true');
         }
         for (const name of ['Samedi', 'Dimanche']) {
             await expect(workingDay(page, name)).toHaveAttribute('aria-pressed', 'false');
         }
+        const fields = page.getByRole('group', { name: 'Objectif de chaque jour travaillé' }).getByRole('textbox');
+        await expect(fields, 'Un champ sous chaque jour travaillé, aucun sous les autres.').toHaveCount(5);
+        for (const [name, value] of [
+            ['lundi', '7h30'],
+            ['jeudi', '7h30'],
+            ['vendredi', '6h30'],
+        ] as const) {
+            await expect(objective(page, name)).toHaveValue(value);
+        }
+        await expect(
+            objective(page, 'vendredi'),
+            'L’aide « hors pauses » est lue avec le champ.',
+        ).toHaveAccessibleDescription(HELP);
+        await expect(
+            page.getByRole('textbox', { name: 'Objectif habituel' }),
+            'La ligne d’avant a disparu.',
+        ).toHaveCount(0);
         // « de Story », « d'Epic » : le nom de chaque bouton s'élide devant une voyelle.
         await expect(page.getByRole('button', { name: "Teinte d'Epic, violet" })).toBeVisible();
         await expect(page.getByRole('button', { name: /^Teinte d/ })).toHaveText([
@@ -68,41 +84,36 @@ test.describe('les réglages de la journée', () => {
         await expectAccessible(page);
     });
 
-    test('enregistrent l’objectif habituel à chaque − et +, sans sortir de 0h00 à 13h00', async ({
+    test('enregistrent l’objectif d’un jour à chaque ↑ et ↓, sans sortir de 0h00 à 13h00', async ({
         page,
         settingsServer,
     }) => {
         await openSettings(page);
 
-        await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
-        await expect(objective(page)).toHaveValue('7h45');
-        await page.getByRole('button', { name: 'Enlever 15 minutes' }).click();
-        await page.getByRole('button', { name: 'Enlever 15 minutes' }).click();
-        await expect(objective(page)).toHaveValue('7h15');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(435);
-
-        // Au clavier, les flèches font de même.
-        await objective(page).focus();
+        await objective(page, 'vendredi').focus();
         await page.keyboard.press('ArrowUp');
-        await expect(objective(page)).toHaveValue('7h30');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(450);
+        await expect(objective(page, 'vendredi')).toHaveValue('6h45');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowDown');
+        await expect(objective(page, 'vendredi')).toHaveValue('6h15');
+        await expect.poll(() => settingsServer.settings.objectives).toEqual([450, 450, 450, 450, 375, 450, 450]);
 
-        // Aux bornes, le bouton ne change rien, et rien ne part.
+        // Aux bornes, la flèche ne change rien, et rien ne part.
         await objective(page).fill('13h');
         await page.keyboard.press('Enter');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(780);
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(780);
         const sent = settingsServer.received.length;
-        await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
+        await page.keyboard.press('ArrowUp');
         await expect(objective(page)).toHaveValue('13h00');
         await objective(page).fill('0');
         await page.keyboard.press('Enter');
-        await page.getByRole('button', { name: 'Enlever 15 minutes' }).click();
+        await page.keyboard.press('ArrowDown');
         await expect(objective(page)).toHaveValue('0h00');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(0);
-        expect(settingsServer.received.slice(sent)).toEqual(['PUT /api/settings/habitual-objective {"objective":0}']);
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(0);
+        expect(settingsServer.received.slice(sent)).toEqual(['PUT /api/settings/habitual-objective/1 {"objective":0}']);
     });
 
-    test('enregistrent une durée tapée en quittant le champ, et en refusent une de travers sous lui', async ({
+    test('enregistrent une durée tapée en quittant le champ, et en refusent une de travers sous la rangée', async ({
         page,
         settingsServer,
     }) => {
@@ -111,7 +122,7 @@ test.describe('les réglages de la journée', () => {
         await objective(page).fill('8h');
         await page.keyboard.press('Tab');
         await expect(objective(page)).toHaveValue('8h00');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(480);
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(480);
 
         for (const [typed, refusal] of [
             ['8h10', "L'objectif se règle au quart d'heure."],
@@ -124,9 +135,9 @@ test.describe('les réglages de la journée', () => {
             await expect(objective(page)).toHaveAccessibleDescription(`${HELP} ${refusal}`);
             await expect(objective(page), 'Rien de tapé ne se perd.').toHaveValue(typed);
         }
-        expect(settingsServer.settings.habitualObjective).toBe(480);
+        expect(settingsServer.settings.objectives[0]).toBe(480);
 
-        // Le refus tient sur une ligne, sous le contrôle : il a la largeur de la carte.
+        // Le refus tient sur une ligne, sous la rangée : il a la largeur de la carte.
         await objective(page).fill('13h15');
         await page.keyboard.press('Enter');
         expect(
@@ -141,12 +152,12 @@ test.describe('les réglages de la journée', () => {
         await objective(page).fill('7h');
         await expect(objective(page)).not.toHaveAttribute('aria-invalid', 'true');
 
-        // − et + partent de la durée refusée, vers le quart d'heure le plus proche.
+        // ↑ part de la durée refusée, vers le quart d'heure le plus proche.
         await objective(page).fill('8h10');
         await page.keyboard.press('Enter');
-        await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
+        await page.keyboard.press('ArrowUp');
         await expect(objective(page)).toHaveValue('8h15');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(495);
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(495);
     });
 
     test('réécrivent une durée acceptée sous sa forme habituelle, en quittant le champ ou par Entrée', async ({
@@ -164,7 +175,7 @@ test.describe('les réglages de la journée', () => {
             await objective(page).fill(typed);
             await page.keyboard.press(leave);
             await expect(objective(page)).toHaveValue(shown);
-            await expect.poll(() => settingsServer.settings.habitualObjective).toBe(minutes);
+            await expect.poll(() => settingsServer.settings.objectives[0]).toBe(minutes);
         }
 
         // La même durée, autrement écrite : elle se réécrit, sans rien envoyer.
@@ -186,17 +197,17 @@ test.describe('les réglages de la journée', () => {
         await expect(connectedLine(page)).toBeVisible();
         const main = page.getByRole('main');
 
-        await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
         await objective(page).fill('8h');
         await page.keyboard.press('Enter');
         await workingDay(page, 'Samedi').click();
         await page.getByRole('button', { name: 'Teinte de Story, vert' }).click();
         await page.getByRole('menu').getByRole('menuitemradio', { name: 'Olive' }).click();
         await page.getByRole('radio', { name: 'Sombre', exact: true }).click();
-        await expect.poll(() => settingsServer.received.length).toBe(4);
+        await expect.poll(() => settingsServer.received.length).toBe(3);
 
         await expect(objective(page)).toHaveValue('8h00');
         await expect(workingDay(page, 'Samedi')).toHaveAttribute('aria-pressed', 'true');
+        await expect(objective(page, 'samedi'), 'Le samedi coché a son champ, à 7h30.').toHaveValue('7h30');
         await expect(page.getByRole('button', { name: 'Teinte de Story, olive' })).toBeVisible();
         // Ni message, ni « Enregistré » : la seule région qui parle est la ligne d'état de Jira.
         await page.waitForTimeout(300);
@@ -212,7 +223,7 @@ test.describe('les réglages de la journée', () => {
     }) => {
         await openSettings(page);
 
-        // Refusée, elle le dit sous le champ, sans autre message.
+        // Refusée, elle le dit sous la rangée, sans autre message.
         await objective(page).fill('8h10');
         await page.keyboard.press('ControlOrMeta+s');
         await expect(objective(page)).toHaveAccessibleDescription(`${HELP} L'objectif se règle au quart d'heure.`);
@@ -225,7 +236,7 @@ test.describe('les réglages de la journée', () => {
             page.getByRole('status').filter({ hasText: 'Toutes les modifications sont enregistrées.' }),
         ).toBeVisible();
         await expect(objective(page)).toHaveValue('8h00');
-        expect(settingsServer.settings.habitualObjective).toBe(480);
+        expect(settingsServer.settings.objectives[0]).toBe(480);
     });
 
     test('allument et éteignent chaque jour d’un clic, les sept compris', async ({ page, settingsServer }) => {
@@ -239,12 +250,17 @@ test.describe('les réglages de la journée', () => {
         await workingDay(page, 'Samedi').focus();
         await page.keyboard.press('Space');
         await expect(workingDay(page, 'Samedi')).toHaveAttribute('aria-pressed', 'false');
+        await expect(objective(page, 'samedi'), 'Un jour décoché n’a pas de champ.').toHaveCount(0);
 
         for (const name of ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi']) {
             await workingDay(page, name).click();
         }
         await expect.poll(() => settingsServer.settings.workingDays).toEqual([]);
         expect(settingsServer.received.at(-1)).toBe('PUT /api/settings/working-days/5 {"worked":false}');
+
+        // Recoché, le vendredi retrouve son objectif.
+        await workingDay(page, 'Vendredi').click();
+        await expect(objective(page, 'vendredi')).toHaveValue('6h30');
     });
 
     test.describe('quand l’enregistrement n’aboutit pas', () => {
@@ -273,7 +289,8 @@ test.describe('les réglages de la journée', () => {
             await openSettings(page);
 
             settingsServer.next = 'fail';
-            await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
+            await objective(page).focus();
+            await page.keyboard.press('ArrowUp');
             await expect(objective(page)).toHaveAccessibleDescription(
                 `${HELP} L'enregistrement n'a pas abouti. Réessayez.`,
             );
@@ -284,11 +301,11 @@ test.describe('les réglages de la journée', () => {
             await page.keyboard.press('Escape');
             await expect(objective(page)).toBeFocused();
             await expect(page).toHaveURL(/\/reglages$/);
-            expect(settingsServer.settings.habitualObjective).toBe(450);
+            expect(settingsServer.settings.objectives[0]).toBe(450);
 
             await page.getByRole('link', { name: 'Retour à la journée' }).click();
             await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-            expect(settingsServer.settings.habitualObjective).toBe(465);
+            expect(settingsServer.settings.objectives[0]).toBe(465);
         });
     });
 
@@ -301,11 +318,12 @@ test.describe('les réglages de la journée', () => {
         await openSettings(page);
         await openSettings(other);
 
-        await page.getByRole('button', { name: 'Ajouter 15 minutes' }).click();
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(465);
+        await objective(page).focus();
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(465);
         await objective(other).fill('8h');
         await other.keyboard.press('Enter');
-        await expect.poll(() => settingsServer.settings.habitualObjective).toBe(480);
+        await expect.poll(() => settingsServer.settings.objectives[0]).toBe(480);
 
         // Le premier onglet reçoit les réglages à jour avec sa prochaine écriture, puis s'en va.
         await workingDay(page, 'Samedi').click();
@@ -313,10 +331,10 @@ test.describe('les réglages de la journée', () => {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
 
-        expect(settingsServer.settings.habitualObjective).toBe(480);
+        expect(settingsServer.settings.objectives[0]).toBe(480);
         expect(settingsServer.received.filter((write) => write.includes('habitual-objective'))).toEqual([
-            'PUT /api/settings/habitual-objective {"objective":465}',
-            'PUT /api/settings/habitual-objective {"objective":480}',
+            'PUT /api/settings/habitual-objective/1 {"objective":465}',
+            'PUT /api/settings/habitual-objective/1 {"objective":480}',
         ]);
         await other.close();
     });
@@ -516,20 +534,21 @@ test.describe('le thème', () => {
 });
 
 test.describe('l’objectif habituel dans la journée', () => {
-    test.use({ settings: { ...SAMPLE_SETTINGS, habitualObjective: 405 } });
+    test.use({ settings: { ...SAMPLE_SETTINGS, objectives: [405, 405, 405, 405, 390, 405, 405] } });
 
-    test('se relit à l’ouverture de la fenêtre Objectif du jour, changé dans un autre onglet', async ({
+    test('se relit à l’ouverture de la fenêtre Objectif du jour, celui de son jour de la semaine', async ({
         page,
         request,
     }) => {
-        const date = day(4);
-        await writeDay(request, date, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }]);
-        await openSampleDay(page, date);
+        // Le 6 septembre 2024 est un vendredi.
+        const friday = day(4);
+        await writeDay(request, friday, [{ start: '09:00', end: '10:00', ticket: 'SHOP-482' }]);
+        await openSampleDay(page, friday);
 
-        // La journée s'est lue avec l'habituel du serveur ; les réglages, entre-temps, disent 6h45.
+        // La journée s'est lue avec l'habituel du serveur ; les réglages, entre-temps, disent 6h30 le vendredi.
         await page.getByRole('button', { name: /^Objectif du jour, / }).click();
 
-        await expect(page.getByRole('button', { name: 'Revenir à 6h45' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Revenir à 6h30' })).toBeVisible();
     });
 });
 
@@ -572,11 +591,11 @@ test.describe('la page Réglages', () => {
         await page.keyboard.press('Escape');
 
         await expect(page.getByRole('region', { name: 'Grille de la journée' })).toBeVisible();
-        await expect.poll(() => order).toEqual(['/api/settings/habitual-objective', `/api/days/${date}`]);
-        expect(settingsServer.settings.habitualObjective).toBe(480);
+        await expect.poll(() => order).toEqual(['/api/settings/habitual-objective/1', `/api/days/${date}`]);
+        expect(settingsServer.settings.objectives[0]).toBe(480);
     });
 
-    test('retient sur la page une durée refusée, son message sous le champ', async ({ page, settingsServer }) => {
+    test('retient sur la page une durée refusée, son message sous la rangée', async ({ page, settingsServer }) => {
         await openSettings(page);
 
         await objective(page).fill('8h10');

@@ -418,12 +418,15 @@ describe('la section modifiée, qu’on veut quitter', () => {
         expect(on.departures).toBe(0);
     });
 
-    it('avec un objectif habituel refusé, retient par les deux, le curseur sur Jira, puis sur l’objectif', async () => {
+    it('avec un objectif refusé, retient par les deux, le curseur sur Jira, puis sur l’objectif', async () => {
         // Given
         const on = await open();
         await on.verified();
         on.paste('nouveau-jeton');
-        const objective = field('Objectif habituel');
+        const objective = document.querySelector<HTMLInputElement>('input[aria-label="Objectif du lundi"]');
+        if (objective === null) {
+            throw new Error('La page n’a pas de champ pour l’objectif du lundi.');
+        }
         type(objective, '8h10');
 
         // When

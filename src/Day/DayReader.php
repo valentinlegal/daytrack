@@ -52,7 +52,7 @@ final readonly class DayReader
             return $this->viewOf($day);
         }
 
-        $habitual = $this->settings->habitualObjective();
+        $habitual = $this->settings->habitualObjective($date);
         $planned = $this->forecast->on(null, $date);
 
         return $this->build($date, DayVersion::of(null, $planned), $habitual, $habitual, false, RecurrenceForecast::shown(Grid::empty(), $planned), null);
@@ -60,7 +60,7 @@ final readonly class DayReader
 
     public function viewOf(Day $day): DayView
     {
-        $habitual = $this->settings->habitualObjective();
+        $habitual = $this->settings->habitualObjective($day->date);
         $planned = $this->forecast->on($day, $day->date);
 
         return $this->build($day->date, DayVersion::of($day, $planned), $day->objectiveFollowing($habitual), $habitual, $day->isDeclaredOff(), RecurrenceForecast::shown($day->grid(), $planned), $this->sends->forDate($day->date, $this->connections->current()));

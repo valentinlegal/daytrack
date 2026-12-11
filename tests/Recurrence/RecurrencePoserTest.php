@@ -31,8 +31,7 @@ final class RecurrencePoserTest extends WebTestCase
     {
         [$daily] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
         [$lunch] = $this->repeat(1, self::pause('12:30', '13:30'));
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 420]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(420);
 
         // DayTrack reste fermé du mercredi au lundi matin.
         self::mockTime('2026-10-12 08:30:00 Europe/Paris');
@@ -112,8 +111,7 @@ final class RecurrencePoserTest extends WebTestCase
 
     public function testUnJourRemisALHabituelPrendCeluiDuMomentQuandElleSYPose(): void
     {
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 420]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(420);
         [$id] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
         // Un congé posé sur le mercredi, puis retiré : sa ligne reste, vide, à 7h00 non choisi.
         [$status] = $this->putObjective(self::intAt($this->day('2026-10-07'), 'version'), 0, '2026-10-07');
@@ -122,8 +120,7 @@ final class RecurrencePoserTest extends WebTestCase
         self::assertSame(200, $status);
         self::assertSame(420, $wednesday['objective']);
         self::assertSame(['objective' => 420, 'chosen' => false], $this->objectiveRow('2026-10-07'));
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 450]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(450);
 
         self::mockTime('2026-10-07 08:00:00 Europe/Paris');
         $wednesday = $this->day('2026-10-07');
@@ -136,8 +133,7 @@ final class RecurrencePoserTest extends WebTestCase
 
     public function testUnObjectifHabituelA0h00NeFermeAucunJour(): void
     {
-        [$status] = $this->send('PUT', '/api/settings/habitual-objective', ['objective' => 0]);
-        self::assertSame(200, $status);
+        $this->setEveryHabitualObjective(0);
         [$id] = $this->repeat(0, self::work('09:15', '09:30', 'OPS-12', 'Daily'));
 
         self::mockTime('2026-10-07 08:00:00 Europe/Paris');

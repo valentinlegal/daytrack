@@ -5,19 +5,17 @@ namespace App\Settings;
 use App\Api\ApiError;
 use App\Api\Refusal;
 use App\Database\LockedTransaction;
-use App\Day\Objective;
 use App\Entity\IssueType;
 use App\Entity\Settings;
 use App\Repository\IssueTypeRepository;
 use App\Repository\JiraConnectionRepository;
 use App\Repository\SettingsRepository;
-use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * Les réglages de DayTrack enregistrés par le serveur : l'objectif habituel, les
- * jours travaillés et la teinte de chaque type de ticket. Le thème, lui, se choisit
- * par navigateur et n'arrive jamais ici.
+ * Les réglages de DayTrack enregistrés par le serveur : l'objectif habituel de chaque jour
+ * de la semaine, les jours travaillés et la teinte de chaque type de ticket. Le thème, lui,
+ * se choisit par navigateur et n'arrive jamais ici.
  *
  * Lire n'écrit rien : tant qu'aucun réglage n'a changé, les valeurs par défaut valent
  * sans ligne dans la base. Chaque écriture ne touche que ce qu'elle nomme, si bien
@@ -29,15 +27,32 @@ final readonly class UserSettings
         private SettingsRepository $settings,
         private IssueTypeRepository $types,
         private JiraConnectionRepository $connections,
-        private EntityManagerInterface $entityManager,
         private LockedTransaction $transaction,
     ) {
     }
 
-    /** L'objectif de chaque journée pas encore saisie. */
-    public function habitualObjective(): int
+    /** L'objectif habituel du jour de la semaine de cette date, que suit une journée qui n'a pas choisi le sien. */
+    public function habitualObjective(\DateTimeImmutable $date): int
     {
-        return $this->settings->current()->habitualObjective ?? Objective::HABITUAL;
+        return self::objectiveOn($this->objectives(), $date);
+    }
+
+    /**
+     * @return list<int> du lundi au dimanche, en minutes
+     */
+    public function objectives(): array
+    {
+        return $this->settings->current()->objectives ?? Settings::DEFAULT_OBJECTIVES;
+    }
+
+    /**
+     * La même lecture, pour qui a déjà lu les objectifs et parcourt plusieurs jours.
+     *
+     * @param list<int> $objectives
+     */
+    public static function objectiveOn(array $objectives, \DateTimeImmutable $date): int
+    {
+        return $objectives[(int) $date->format('N') - 1];
     }
 
     /**
@@ -67,17 +82,10 @@ final readonly class UserSettings
         return \in_array((int) $date->format('N'), $workingDays, true);
     }
 
-    public function setHabitualObjective(int $objective): void
-    {
-        $this->write(static function (Settings $settings) use ($objective): void {
-            $settings->habitualObjective = $objective;
-        });
-    }
-
     public function setWorkingDay(int $isoDay, bool $worked): void
     {
-        $this->write(static function (Settings $settings) use ($isoDay, $worked): void {
-            $settings->work($isoDay, $worked);
+        $this->transaction->run($this->settings, function () use ($isoDay, $worked): void {
+            $this->settings->toChange()->work($isoDay, $worked);
         });
     }
 
@@ -95,37 +103,17 @@ final readonly class UserSettings
     }
 
     /**
-     * @return array{habitualObjective: int, workingDays: list<int>, issueTypes: list<array{id: string, name: string, color: string}>}
+     * @return array{objectives: list<int>, workingDays: list<int>, issueTypes: list<array{id: string, name: string, color: string}>}
      */
     public function toArray(): array
     {
         return [
-            'habitualObjective' => $this->habitualObjective(),
+            'objectives' => $this->objectives(),
             'workingDays' => $this->workingDays(),
             'issueTypes' => array_map(
                 static fn (IssueType $type): array => $type->toArray(),
                 $this->types->encountered($this->connections->current()?->instance),
             ),
         ];
-    }
-
-    /**
-     * Une écriture des réglages, d'un seul tenant : la ligne naît à la première.
-     *
-     * @param \Closure(Settings): void $change
-     */
-    private function write(\Closure $change): void
-    {
-        $this->transaction->run($this->settings, function () use ($change): void {
-            // Lue sous le verrou : deux onglets ne créent pas chacun leur ligne.
-            $settings = $this->settings->current();
-
-            if (null === $settings) {
-                $settings = new Settings();
-                $this->entityManager->persist($settings);
-            }
-
-            $change($settings);
-        });
     }
 }

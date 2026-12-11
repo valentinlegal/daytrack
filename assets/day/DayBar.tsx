@@ -17,6 +17,7 @@ import { LogoLink } from '../components/LogoLink';
  * inerte, sous le voile.
  */
 export function DayBar({
+    christmas,
     title,
     figures,
     previousTip,
@@ -35,6 +36,8 @@ export function DayBar({
     sendButton,
     sending,
 }: {
+    /** Le logo aux couleurs de Noël. */
+    christmas: boolean;
     title: string;
     /** null tant que la journée n'est pas lue. */
     figures: FiguresLine | null;
@@ -71,7 +74,7 @@ export function DayBar({
                 inert={sending}
                 className="flex w-col flex-none items-center gap-3 self-stretch px-5 text-lg font-bold"
             >
-                <LogoLink onOpen={onToday} />
+                <LogoLink christmas={christmas} onOpen={onToday} />
             </div>
             <nav inert={sending} aria-label="Changer de jour" className="flex flex-none items-center gap-2 pl-5">
                 <Button onClick={onToday}>{"Aujourd'hui"}</Button>

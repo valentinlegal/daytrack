@@ -120,7 +120,7 @@ test.describe('depuis les réglages, une flèche refusée', () => {
         const steps = await page.evaluate(() => history.length);
 
         // Suivant, vers la journée, refusé par un objectif qui ne tombe pas sur un quart d'heure.
-        const objective = page.getByRole('textbox', { name: 'Objectif habituel' });
+        const objective = page.getByRole('textbox', { name: 'Objectif du lundi' });
         await objective.fill('8h10');
         await page.goForward();
         await expect(objective).toHaveAttribute('aria-invalid', 'true');

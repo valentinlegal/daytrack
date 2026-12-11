@@ -8,14 +8,15 @@ export interface ServedType {
 }
 
 export interface ServedSettings {
-    readonly habitualObjective: number;
+    /** Du lundi au dimanche, en minutes. */
+    readonly objectives: readonly number[];
     readonly workingDays: readonly number[];
     readonly issueTypes: readonly ServedType[];
 }
 
-/** Les réglages d'exemple : 7h30, du lundi au vendredi, cinq types. */
+/** Les réglages d'exemple : du lundi au vendredi, 7h30 et 6h30 le vendredi, cinq types. */
 export const SAMPLE_SETTINGS: ServedSettings = {
-    habitualObjective: 450,
+    objectives: [450, 450, 450, 450, 390, 450, 450],
     workingDays: [1, 2, 3, 4, 5],
     issueTypes: [
         { id: '0199a3c4-0000-7000-8000-000000000001', name: 'Story', color: 'vert' },
@@ -76,8 +77,14 @@ export class SettingsServer {
 }
 
 function applied(settings: ServedSettings, path: string, body: Record<string, unknown>): ServedSettings {
-    if (path.endsWith('/habitual-objective') && typeof body.objective === 'number') {
-        return { ...settings, habitualObjective: body.objective };
+    const weekday = /\/habitual-objective\/(\d)$/.exec(path)?.[1];
+    if (weekday !== undefined && typeof body.objective === 'number') {
+        const minutes = body.objective;
+
+        return {
+            ...settings,
+            objectives: settings.objectives.map((other, index) => (index === Number(weekday) - 1 ? minutes : other)),
+        };
     }
     const day = /\/working-days\/(\d)$/.exec(path)?.[1];
     if (day !== undefined && typeof body.worked === 'boolean') {

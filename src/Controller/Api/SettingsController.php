@@ -7,6 +7,7 @@ use App\Api\Input\TintInput;
 use App\Api\Input\WorkingDayInput;
 use App\Api\JsonPayload;
 use App\Api\Refusal;
+use App\Settings\HabitualObjectives;
 use App\Settings\UserSettings;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -15,8 +16,8 @@ use Symfony\Component\Routing\Requirement\Requirement;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * Les réglages enregistrés par DayTrack : l'objectif habituel, les jours travaillés et
- * la teinte des types de ticket. Ils s'appliquent sans bouton, un à la fois.
+ * Les réglages enregistrés par DayTrack : l'objectif habituel de chaque jour, les jours
+ * travaillés et la teinte des types de ticket. Ils s'appliquent sans bouton, un à la fois.
  *
  * Chaque réponse rend tous les réglages, tels que la base les tient : un onglet resté
  * ouvert s'y remet, et ne défait rien de ce qu'un autre a réglé entre-temps.
@@ -26,6 +27,7 @@ final class SettingsController extends AbstractController
 {
     public function __construct(
         private readonly UserSettings $settings,
+        private readonly HabitualObjectives $objectives,
     ) {
     }
 
@@ -35,10 +37,11 @@ final class SettingsController extends AbstractController
         return $this->json($this->settings->toArray());
     }
 
-    #[Route('/habitual-objective', name: 'api_settings_objective', methods: ['PUT'])]
-    public function setHabitualObjective(#[JsonPayload] HabitualObjectiveInput $input): JsonResponse
+    /** Le jour de la semaine ISO, du lundi (1) au dimanche (7). */
+    #[Route('/habitual-objective/{day}', name: 'api_settings_objective', requirements: ['day' => '[1-7]'], methods: ['PUT'])]
+    public function setHabitualObjective(int $day, #[JsonPayload] HabitualObjectiveInput $input): JsonResponse
     {
-        $this->settings->setHabitualObjective($input->objective);
+        $this->objectives->set($day, $input->objective);
 
         return $this->json($this->settings->toArray());
     }

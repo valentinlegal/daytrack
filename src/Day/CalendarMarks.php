@@ -43,7 +43,7 @@ final readonly class CalendarMarks
     {
         $this->poser->pose();
         $today = $this->calendar->today()->format('Y-m-d');
-        $habitual = $this->settings->habitualObjective();
+        $objectives = $this->settings->objectives();
         $workingDays = $this->settings->workingDays();
         // Un jour vide se signale s'il vient après celui du point de départ, dans le fuseau
         // de l'utilisateur ; sans point de départ, aucun.
@@ -68,6 +68,7 @@ final readonly class CalendarMarks
             $day = $rows[$key] ?? null;
             $grid = $day?->grid() ?? Grid::empty();
             $sent = $sends[$key] ?? null;
+            $habitual = UserSettings::objectiveOn($objectives, $date);
             if (true === $day?->isDeclaredOff()) {
                 $daysOff[] = $key;
             }

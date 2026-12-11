@@ -106,12 +106,14 @@ export function followTheme(root: HTMLElement, view: Window): () => void {
 /**
  * L'icône de l'onglet suit le système, comme la barre du navigateur qui la porte, et pas le
  * thème choisi. Elle le lit à son chargement seulement : changer son adresse la recharge.
+ * Celle de l'année ou celle de Noël (christmas.ts) reste la même.
  */
 function reloadIcon(page: Document, dark: boolean): void {
-    page.querySelector('link[rel="icon"][type="image/svg+xml"]')?.setAttribute(
-        'href',
-        `/favicon.svg?theme=${dark ? 'dark' : 'light'}`,
-    );
+    const icon = page.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    const path = icon?.getAttribute('href')?.split('?')[0];
+    if (icon !== null && path !== undefined) {
+        icon.setAttribute('href', `${path}?theme=${dark ? 'dark' : 'light'}`);
+    }
 }
 
 function isPreference(value: unknown): value is ThemePreference {

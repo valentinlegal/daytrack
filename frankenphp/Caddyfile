@@ -15,13 +15,19 @@
 		protocols h1 h2
 	}
 
-	# L'autorité qui signe le certificat de localhost. Son intermédiaire vit un an, et Caddy
-	# le renouvelle à son dernier cinquième, 73 jours avant sa fin. Pas plus d'un an : Caddy
-	# refuse de démarrer dès que la racine, qui vit dix ans sans se renouveler, a moins à
-	# vivre que lui.
+	# L'autorité qui signe les certificats de Caddy, limitée à localhost : fabriquée avant lui
+	# (daytrack-authority.sh), sans la clé de sa racine. Caddy signe avec son intermédiaire,
+	# qui vit dix ans, et ne le renouvelle pas. « local » : celle que Caddy prend par défaut,
+	# il n'en fabrique jamais d'autre.
 	pki {
 		ca local {
-			intermediate_lifetime 365d
+			root {
+				cert /data/daytrack/authority/root.crt
+			}
+			intermediate {
+				cert /data/daytrack/authority/intermediate.crt
+				key /data/daytrack/authority/intermediate.key
+			}
 		}
 	}
 
@@ -41,8 +47,7 @@
 # Le certificat de localhost et de ses sous-domaines vit 72 jours, et non 12 h. Caddy le
 # renouvelle à son dernier tiers, à une tournée comptée dans le temps de la machine, qui
 # s'arrête quand le poste dort : il vaut encore au réveil d'une veille de trois semaines,
-# même commencée juste avant ce renouvellement. 72 jours tiennent dans les 73 derniers de
-# l'intermédiaire d'un an : Caddy n'a pas à le rogner à la fin de celui-ci.
+# même commencée juste avant ce renouvellement.
 # Un vrai domaine garde le certificat que Caddy choisit, de Let's Encrypt :
 # docker-entrypoint.sh en décide (DAYTRACK_CERTIFICATE).
 (certificate-local) {

@@ -163,6 +163,16 @@
   --c-magenta-bar: #C457C3; --c-magenta-bg: #FCE4FB; --c-magenta-line: #F0BAED; --c-magenta-id: #893888;
   --c-rose-bar: #DE4C8C; --c-rose-bg: #FEE5ED; --c-rose-line: #FDB9D0; --c-rose-id: #9C2F60;
   --c-gris-bar: #818386; --c-gris-bg: #E9EBEF; --c-gris-line: #C9CBCF; --c-gris-id: #57595C;
+
+  /* Le logo de Noël, du 15 au 31 décembre : le bonnet, le sucre d'orge et le houx. */
+  --xmas-red: var(--c-rouge-bar);     /* bonnet, rayures, baies */
+  --xmas-red-shade: #B8302E;          /* l'ombre du bonnet */
+  --xmas-green: var(--c-vert-bar);    /* ruban, houx */
+  --xmas-green-shade: var(--c-vert-id); /* l'ombre du ruban et du houx */
+  --xmas-fur: #FBF1E6;                /* fourrure, sucre d'orge */
+  --xmas-fur-shade: #EBD3BD;          /* l'ombre de la fourrure */
+  --xmas-edge: var(--c-rouge-id);     /* le liseré du sucre d'orge */
+  --xmas-shine: #FFFFFF;              /* les reflets */
 }
 
 [data-theme="dark"] {
@@ -204,6 +214,8 @@
   --c-magenta-bar: #C671C4; --c-magenta-bg: #342233; --c-magenta-line: #593C58; --c-magenta-id: #E4AFE1;
   --c-rose-bar: #DB6996; --c-rose-bg: #392029; --c-rose-line: #613948; --c-rose-id: #F3ABC4;
   --c-gris-bar: #8E9093; --c-gris-bg: #26282B; --c-gris-line: #444549; --c-gris-id: #BEC0C4;
+
+  --xmas-red-shade: #B5423D; --xmas-green-shade: #2A7A3A; --xmas-fur-shade: #D9BFA8; --xmas-edge: #B5423D;
 }
 
 @media (prefers-reduced-motion: reduce) {
