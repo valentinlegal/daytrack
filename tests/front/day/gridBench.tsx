@@ -35,7 +35,7 @@ import {
     type TabMemory,
     tabMemory,
 } from '../../../assets/grid/daySession';
-import { draftOf } from '../../../assets/grid/entry';
+import { keptTicket } from '../../../assets/grid/entry';
 import { unlinked } from '../../../assets/grid/grid';
 import * as Quarter from '../../../assets/grid/quarter';
 import type { RecurrenceRule } from '../../../assets/grid/recurrence';
@@ -264,11 +264,11 @@ function WindowStandIn({
         (listener) => session.subscribe(listener),
         () => session.current().day,
     );
-    // Le même champ Ticket que TicketWindow : un bloc qui garde son ticket n'attend Jira que
-    // s'il le cherche encore.
+    // Le même champ Ticket que TicketWindow : un bloc qui garde son ticket n'attend pas Jira,
+    // et s'enregistre même s'il ne le connaît plus.
     const { check } = useTicketField(
         shown?.draft.ticket ?? '',
-        shown === null ? '' : draftOf(shown.target).ticket,
+        shown === null ? '' : keptTicket(day.grid, shown.target),
         checkRef,
     );
     // Comme TicketWindow : une pause sans ticket s'enregistre quand sa case « Récurrence » a
@@ -1349,6 +1349,7 @@ function RealScreen({ probe, top, favorites }: { probe: Probe; top: number; favo
                     editing.window === null ? null : initialRecurrence(editing.window.target, snapshot.day)
                 }
                 linked={editing.window === null ? null : linkedRecurrence(editing.window.target, snapshot.day)}
+                keptTicket={editing.window === null ? '' : keptTicket(snapshot.day.grid, editing.window.target)}
                 ongoing={snapshot.day.ongoing}
                 settledAhead={snapshot.day.settledAhead}
                 onRecurrence={editing.setRecurrence}

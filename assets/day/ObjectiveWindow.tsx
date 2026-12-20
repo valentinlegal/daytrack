@@ -11,6 +11,7 @@ import { dayFigures } from '../grid/figures';
 import { readObjective, stepObjective } from '../grid/objective';
 import * as Quarter from '../grid/quarter';
 import { firstRefusal } from '../serverApi';
+import { saveOnEnter } from '../useSaveShortcut';
 import { dayLabel, type Tense } from './calendar';
 import { figuresLine } from './figuresLine';
 import { duration } from './format';
@@ -267,11 +268,9 @@ function ObjectiveForm({
                     setText(event.target.value);
                     setError(null);
                 }}
+                // Composé au geste, pas au rendu : save lit des références.
                 onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.repeat) {
-                        event.preventDefault();
-                        void save();
-                    }
+                    saveOnEnter(() => void save())(event);
                 }}
             />
             <div className="flex flex-col items-start gap-2">

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import fc from 'fast-check';
 
+import type { QuarterChanges } from '../../../assets/grid/changes';
 import { type Block, type Cell, Grid, linkedTo, PAUSE, type SlotContent, work } from '../../../assets/grid/grid';
 import * as Quarter from '../../../assets/grid/quarter';
 import type { RecurrenceRule } from '../../../assets/grid/recurrence';
@@ -12,6 +13,9 @@ import type { TabStorage } from '../../../assets/grid/tabStore';
  * et en sixième, s'il y en a une, la récurrence qui l'a posée.
  */
 export type Range = readonly [string, string, 'work' | 'pause', string | null, string | null, string?];
+
+/** Une plage d'un geste ; début et fin seuls l'effacent. */
+export type Change = Range | readonly [string, string];
 
 /** Les cas d'un fichier de tests/cases, que le serveur rejoue aussi : ceux de `section`. */
 export function readCases(file: string, section = 'cases'): unknown[] {
@@ -44,6 +48,17 @@ export function minutes(time: string): number {
 
 export function contentOf(range: Range): SlotContent {
     return linkedTo(range[2] === 'pause' ? PAUSE : work(range[3] ?? '', range[4]), range[5] ?? null);
+}
+
+/** Ce que les plages d'un geste font de chaque quart d'heure. */
+export function changesOf(ranges: readonly Change[]): QuarterChanges {
+    return new Map(
+        ranges.flatMap((range) =>
+            Quarter.between(minutes(range[0]), minutes(range[1])).map(
+                (quarter) => [quarter, range.length === 2 ? null : contentOf(range)] as const,
+            ),
+        ),
+    );
 }
 
 /** La grille où chaque plage est posée quart d'heure par quart d'heure. */

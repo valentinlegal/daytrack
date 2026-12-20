@@ -44,9 +44,8 @@ final readonly class ClashGuard
      * Annuler ou rétablir ne ramène aucune récurrence sur un créneau qu'une autre a pris depuis :
      * ni une fin rendue qui la prolonge, ni, sur un jour à venir, une fois sautée « cette fois
      * seulement » qu'il relie, dont le saut avait libéré le créneau. Le geste se refuse comme sur
-     * des créneaux changés ailleurs, sans rien écrire. Il ne fait que rendre des fins et des
-     * liens : les fois sautées qu'une coupe a reprises sont écrites depuis elle, et la base les
-     * lit (assertFree, $carried).
+     * des créneaux changés ailleurs, sans rien écrire. Les fois sautées que ces fins font passer
+     * d'une récurrence à l'autre sont déjà écrites (SkipCarrier), et la base les lit.
      *
      * @param list<Recurrence>       $prolonged celles qu'une fin rendue prolonge
      * @param array<int, Recurrence> $relinks   la récurrence de chaque quart d'heure qu'il relie ce jour-là

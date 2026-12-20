@@ -46,6 +46,20 @@ final class RecurrenceRepository extends ServiceEntityRepository
     }
 
     /**
+     * La coupée que continue cette collée : la sienne, ou, retirée, celle qu'elle continuait
+     * elle-même. Null si elle n'en continue aucune.
+     */
+    public function sourceOf(Recurrence $pasted): ?Recurrence
+    {
+        $source = null === $pasted->follows ? null : $this->byId($pasted->follows);
+        while (null !== $source && $source->isWithdrawn() && null !== $source->follows) {
+            $source = $this->byId($source->follows);
+        }
+
+        return $source;
+    }
+
+    /**
      * Toutes relues de la base, sous le verrou d'une écriture : chargées plus tôt dans la
      * requête, leur fin a pu changer depuis dans un autre onglet. Ce que le geste change
      * ensuite se juge sur elles (RecurrenceClash).

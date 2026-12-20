@@ -7,6 +7,7 @@ import {
     draftOf,
     type EntryTarget,
     hasTicketShape,
+    keptTicket,
     type PartTarget,
     partTarget,
     pauseEntry,
@@ -112,6 +113,23 @@ describe('ce que la fenêtre de ticket modifie', () => {
 
         expect(replacedBy(GRID, { kind: 'new', quarters: at('15:15', '15:30') })).toBeNull();
         expect(replacedBy(GRID, { kind: 'edit', block: SHOP_482 })).toBeNull();
+    });
+
+    const TWO_TICKETS = gridOf([
+        ['09:30', '10:00', 'work', 'SHOP-482', null],
+        ['10:00', '10:30', 'work', 'OPS-12', null],
+    ]);
+
+    it.each([
+        ['un bloc qu’on modifie', GRID, { kind: 'edit', block: SHOP_482 }, 'SHOP-482'],
+        ['une pause qu’on modifie', GRID, { kind: 'edit', block: LUNCH }, ''],
+        ['Nouveau ticket sur un seul ticket', GRID, { kind: 'new', quarters: at('10:00', '10:15') }, 'SHOP-482'],
+        ['Nouveau ticket en partie vide', GRID, { kind: 'new', quarters: at('11:00', '11:15') }, ''],
+        ['Nouveau ticket sur un ticket et une pause', GRID, { kind: 'new', quarters: at('11:00', '12:30') }, ''],
+        ['Nouveau ticket sur deux tickets', TWO_TICKETS, { kind: 'new', quarters: at('09:45', '10:00') }, ''],
+        ['Nouveau ticket sur des créneaux vides', GRID, { kind: 'new', quarters: at('15:15') }, ''],
+    ] as const)('garde, pour %s, le ticket que portent tous ses quarts d’heure', (_, grid, target, kept) => {
+        expect(keptTicket(grid, target)).toBe(kept);
     });
 
     it('suit son bloc une fois la journée relue, et ne l’écrase jamais en silence', () => {

@@ -2,13 +2,9 @@
 
 namespace App\Tests\Api;
 
-use App\Day\UserCalendar;
-use App\Recurrence\RecurrenceClash;
-use App\Repository\DaySendRepository;
-use App\Repository\RecurrenceRepository;
 use App\Tests\Support\DayApi;
 use App\Tests\Support\RecurrenceApi;
-use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
@@ -888,6 +884,243 @@ final class RecurrenceHoursTest extends WebTestCase
         $this->assertNoClash();
     }
 
+    /**
+     * Chaque façon de changer la série, avec les suivantes, le jeudi.
+     *
+     * @return iterable<string, array{array<string, ?string>, list<int>, list<array<string, ?string>>, string}> ce que la fenêtre écrit et ses jours ; puis la fois du jeudi changée, et ce que la série pose ensuite
+     */
+    public static function changes(): iterable
+    {
+        $renamed = self::work('09:15', '09:45', 'OPS-7', 'Point');
+        yield 'un autre ticket' => [$renamed, [1, 2, 3, 4, 5], [$renamed], '09:15-09:45 OPS-7 « Point » ↻changé'];
+        yield 'allongée' => [self::daily('09:45', '10:00'), [1, 2, 3, 4, 5], [self::daily('09:15', '10:00')], '09:15-10:00 OPS-12 « Daily » ↻changé'];
+        yield 'raccourcie' => [self::clear('09:30', '09:45'), [1, 2, 3, 4, 5], [self::daily('09:15', '09:30'), self::clear('09:30', '09:45')], '09:15-09:30 OPS-12 « Daily » ↻changé'];
+        yield 'un autre rythme' => [self::daily('09:15', '09:45'), [1, 4, 5], [self::daily('09:15', '09:45')], '09:15-09:45 OPS-12 « Daily » ↻changé'];
+    }
+
+    /**
+     * @param array<string, ?string>       $change
+     * @param list<int>                    $weekdays
+     * @param list<array<string, ?string>> $thursday
+     */
+    #[DataProvider('changes')]
+    public function testAnnulerPuisRetablirAvecLesSuivantesLaisseLesAutresJoursCommeOnLesALaisses(array $change, array $weekdays, array $thursday, string $changed): void
+    {
+        // Given la série changée le jeudi ; puis le vendredi déplacé à 17:00, un ticket posé sur le
+        // début du jeudi suivant, et le lundi mis à 0h00.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [$change], self::weekly($weekdays), $id, self::THURSDAY);
+        $new = self::stringAt($cut, 'untils', 1, 'recurrence');
+        $names = [$id => 'daily', $new => 'changé'];
+        self::assertSame([$changed], self::arrows($this->day(self::FRIDAY), $names));
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '10:00'), self::daily('17:00', '17:30')], self::FRIDAY);
+        $this->write(self::intAt($this->day(self::NEXT_THURSDAY), 'version'), [self::work('09:15', '09:30', 'SHOP-482')], self::NEXT_THURSDAY);
+        [$status] = $this->putObjective(self::intAt($this->day(self::MONDAY), 'version'), 0, self::MONDAY);
+        self::assertSame(200, $status);
+        $left = array_intersect_key($this->week(), array_flip([self::FRIDAY, self::NEXT_THURSDAY, self::MONDAY]));
+
+        // When on annule le changement du jeudi.
+        $undone = $this->undo(self::intAt($cut, 'version'), [self::clear('09:45', '10:00'), self::linked(self::daily('09:15', '09:45'), $id)], $cut, self::THURSDAY);
+
+        // Then ces trois jours n'ont pas bougé, et la série d'avant revient sur les autres.
+        self::assertSame($left, array_intersect_key($this->week(), $left));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($undone, $names));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day('2026-10-16'), $names));
+
+        // When on efface une autre fois avant de rétablir.
+        $this->write(self::intAt($this->day('2026-10-16'), 'version'), [self::clear('09:15', '09:45')], '2026-10-16');
+        $links = array_map(static fn (array $slot): array => 'empty' === $slot['kind'] ? $slot : self::linked($slot, $new), $thursday);
+        $redone = $this->redo(self::intAt($undone, 'version'), $links, $cut, self::THURSDAY);
+
+        // Then elle ne revient pas non plus, et la série changée revient ailleurs.
+        self::assertSame($left, array_intersect_key($this->week(), $left));
+        self::assertSame([], self::listAt($this->day('2026-10-16'), 'blocks'));
+        self::assertSame([$changed], self::arrows($redone, $names));
+        self::assertSame([$changed], self::arrows($this->day('2026-10-23'), $names));
+
+        // Le lundi revenu à son objectif reçoit celle qui est là.
+        $this->undo(self::intAt($redone, 'version'), [self::clear('09:45', '10:00'), self::linked(self::daily('09:15', '09:45'), $id)], $cut, self::THURSDAY);
+        self::mockTime('2026-10-12 08:00:00 Europe/Paris');
+        self::assertSame([], self::listAt($this->day(self::MONDAY), 'blocks'));
+        [, $monday] = $this->putObjective(self::intAt($this->day(self::MONDAY), 'version'), 450, self::MONDAY);
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($monday, $names));
+        $this->assertNoClash();
+    }
+
+    public function testUneFoisRendueEntreDeuxAnnulationsNeSePerdPas(): void
+    {
+        // Given un changement du jeudi annulé, puis rétabli, pendant que la fois du vendredi était effacée.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $longer = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('09:45', '10:00')], self::weekly(), $id, self::THURSDAY);
+        $new = self::stringAt($longer, 'untils', 1, 'recurrence');
+        $friday = $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '10:00')], self::FRIDAY);
+        $before = [self::linked(self::daily('09:15', '09:45'), $id), self::clear('09:45', '10:00')];
+        $undone = $this->undo(self::intAt($longer, 'version'), $before, $longer, self::THURSDAY);
+        $redone = $this->redo(self::intAt($undone, 'version'), [self::linked(self::daily('09:15', '10:00'), $new)], $longer, self::THURSDAY);
+
+        // When on annule l'effacement du vendredi, puis de nouveau le changement du jeudi.
+        $this->undo(self::intAt($friday, 'version'), [self::linked(self::daily('09:15', '10:00'), $new)], date: self::FRIDAY);
+        $this->undo(self::intAt($redone, 'version'), $before, $longer, self::THURSDAY);
+
+        // Then le vendredi montre la série d'avant, comme les autres jours.
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::FRIDAY), [$id => 'daily']));
+        self::assertNotContains($id.' '.self::FRIDAY, $this->skips());
+    }
+
+    public function testAnnulerDeuxChangementsDuMemeJourNeRamenePasUneFoisEffaceeDepuis(): void
+    {
+        // Given deux changements de suite le jeudi, puis la fois du vendredi effacée.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $longer = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('09:45', '10:00')], self::weekly(), $id, self::THURSDAY);
+        $second = self::stringAt($longer, 'untils', 1, 'recurrence');
+        $renamed = $this->saveRecurrence(self::intAt($longer, 'version'), [self::work('09:15', '10:00', 'OPS-7', 'Point')], self::weekly(), $second, self::THURSDAY);
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '10:00')], self::FRIDAY);
+
+        // When on les annule tous les deux.
+        $undone = $this->undo(self::intAt($renamed, 'version'), [self::linked(self::daily('09:15', '10:00'), $second)], $renamed, self::THURSDAY);
+        self::assertSame([], self::listAt($this->day(self::FRIDAY), 'blocks'));
+        $this->undo(self::intAt($undone, 'version'), [self::linked(self::daily('09:15', '09:45'), $id), self::clear('09:45', '10:00')], $longer, self::THURSDAY);
+
+        // Then la fois du vendredi reste effacée, et la série d'avant revient.
+        self::assertSame([], self::listAt($this->day(self::FRIDAY), 'blocks'));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::MONDAY), [$id => 'daily']));
+    }
+
+    public function testAnnulerPasseQuandUneAutreAPrisLeCreneauDUneFoisEffaceeDepuis(): void
+    {
+        // Given la série changée le jeudi, sa fois du vendredi effacée, et une autre, ce seul jour, à sa place.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $longer = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('09:45', '10:00')], self::weekly(), $id, self::THURSDAY);
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '10:00')], self::FRIDAY);
+        [$once] = $this->repeat(self::intAt($this->day(self::FRIDAY), 'version'), self::work('09:15', '09:45', 'OPS-7', 'Support'), [5], self::FRIDAY, self::FRIDAY);
+        $friday = $this->day(self::FRIDAY);
+
+        // When on annule le changement du jeudi.
+        $this->undo(self::intAt($longer, 'version'), [self::linked(self::daily('09:15', '09:45'), $id), self::clear('09:45', '10:00')], $longer, self::THURSDAY);
+
+        // Then rien ne s'y croise : le vendredi garde l'autre, seule.
+        self::assertSame([$once], array_keys(self::arrayAt($friday, 'recurrences')));
+        self::assertSame(self::arrows($friday), self::arrows($this->day(self::FRIDAY)));
+        $this->assertNoClash();
+    }
+
+    public function testAnnulerUnDeplacementNeRamenePasUneFoisChangeeDepuis(): void
+    {
+        // Given la série coupée le mercredi, collée à 10:00 le jeudi, et sa fois du vendredi déplacée à 17:00.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::WEDNESDAY), 'version'), [self::clear('09:15', '09:45')], null, $id, self::WEDNESDAY);
+        $pasted = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('10:00', '10:30')], self::weekly(), null, self::THURSDAY, $id);
+        $new = self::stringAt($pasted, 'untils', 0, 'recurrence');
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('10:00', '10:30'), self::daily('17:00', '17:30')], self::FRIDAY);
+        $uncut = [self::linked(self::daily('09:15', '09:45'), $id)];
+
+        // When on annule le collage, puis la coupe.
+        $unpasted = $this->undo(self::intAt($pasted, 'version'), [self::clear('10:00', '10:30')], $pasted, self::THURSDAY);
+        $wednesday = $this->undo(self::intAt($cut, 'version'), $uncut, $cut, self::WEDNESDAY);
+
+        // Then le vendredi reste comme on l'a laissé, et la série revient à sa place ailleurs.
+        self::assertSame(['17:00-17:30 OPS-12 « Daily »'], self::arrows($this->day(self::FRIDAY)));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::MONDAY), [$id => 'daily']));
+
+        // When on rétablit les deux, qu'on efface le lundi de la collée, puis toute la collée, et qu'on annule encore la coupe.
+        $wednesday = $this->redo(self::intAt($wednesday, 'version'), [self::clear('09:15', '09:45')], $cut, self::WEDNESDAY);
+        $thursday = $this->redo(self::intAt($unpasted, 'version'), [self::linked(self::daily('10:00', '10:30'), $new)], $pasted, self::THURSDAY);
+        self::assertSame(['17:00-17:30 OPS-12 « Daily »'], self::arrows($this->day(self::FRIDAY)));
+        $this->write(self::intAt($this->day(self::MONDAY), 'version'), [self::clear('10:00', '10:30')], self::MONDAY);
+        $this->saveRecurrence(self::intAt($thursday, 'version'), [self::clear('10:00', '10:30')], null, $new, self::THURSDAY);
+        $this->undo(self::intAt($wednesday, 'version'), $uncut, $cut, self::WEDNESDAY);
+
+        // Then ni le vendredi ni le lundi ne la reçoivent, et elle revient les autres jours.
+        self::assertSame(['17:00-17:30 OPS-12 « Daily »'], self::arrows($this->day(self::FRIDAY)));
+        self::assertSame([], self::listAt($this->day(self::MONDAY), 'blocks'));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::NEXT_THURSDAY), [$id => 'daily']));
+        $this->assertNoClash();
+    }
+
+    public function testAnnulerUneColleeFinieLaisseLesFoisDeLaCoupeeRevenueDepuis(): void
+    {
+        // Given la série coupée ce mercredi et collée à 10:00 pour ce seul jour, puis prolongée
+        // depuis le bloc du mardi, et sa fois du vendredi déplacée à 17:00.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        self::mockTime('2026-10-07 08:00:00 Europe/Paris');
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::WEDNESDAY), 'version'), [self::clear('09:15', '09:45')], null, $id, self::WEDNESDAY);
+        $pasted = $this->saveRecurrence(self::intAt($cut, 'version'), [self::daily('10:00', '10:30')], self::weekly(until: self::WEDNESDAY), null, self::WEDNESDAY, $id);
+        $this->saveRecurrence(self::intAt($this->day(), 'version'), [self::daily('09:15', '09:45')], self::weekly(), $id);
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '09:45'), self::daily('17:00', '17:30')], self::FRIDAY);
+
+        // When on annule le collage.
+        $this->undo(self::intAt($pasted, 'version'), [self::clear('10:00', '10:30')], $pasted, self::WEDNESDAY);
+
+        // Then le vendredi n'a pas bougé : la coupée était déjà là, et ses fois sautées sont les siennes.
+        self::assertSame(['17:00-17:30 OPS-12 « Daily »'], self::arrows($this->day(self::FRIDAY)));
+    }
+
+    public function testAnnulerLaCoupeDUneColleeChangeeDeRythmeNeRamenePasUneFoisChangeeDepuis(): void
+    {
+        // Given la série coupée le mercredi, collée le jeudi, sa fois du vendredi déplacée ; puis la
+        // collée ne revient plus que le jeudi, et s'efface avec les suivantes.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::WEDNESDAY), 'version'), [self::clear('09:15', '09:45')], null, $id, self::WEDNESDAY);
+        $pasted = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('10:00', '10:30')], self::weekly(), null, self::THURSDAY, $id);
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('10:00', '10:30'), self::daily('17:00', '17:30')], self::FRIDAY);
+        $changed = $this->saveRecurrence(self::intAt($pasted, 'version'), [self::daily('10:00', '10:30')], self::weekly([4]), self::stringAt($pasted, 'untils', 0, 'recurrence'), self::THURSDAY);
+        $this->saveRecurrence(self::intAt($changed, 'version'), [self::clear('10:00', '10:30')], null, self::stringAt($changed, 'untils', 1, 'recurrence'), self::THURSDAY);
+
+        // When on annule la coupe.
+        $this->undo(self::intAt($cut, 'version'), [self::linked(self::daily('09:15', '09:45'), $id)], $cut, self::WEDNESDAY);
+
+        // Then le vendredi reste comme on l'a laissé, et la série revient ailleurs.
+        self::assertSame(['17:00-17:30 OPS-12 « Daily »'], self::arrows($this->day(self::FRIDAY)));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::MONDAY), [$id => 'daily']));
+    }
+
+    public function testUneFoisEffaceeDUneColleeNeRevientPasQuandOnAnnuleUnChangementDAvantLaCoupe(): void
+    {
+        // Given, ce mercredi, la série coupée et collée à 10:00 le jeudi, sa fois du lundi effacée ; puis
+        // la coupée changée le mercredi, sa dernière fois, et la collée effacée avec les suivantes.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        self::mockTime('2026-10-07 08:00:00 Europe/Paris');
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::clear('09:15', '09:45')], null, $id, self::THURSDAY);
+        $pasted = $this->saveRecurrence(self::intAt($cut, 'version'), [self::daily('10:00', '10:30')], self::weekly(), null, self::THURSDAY, $id);
+        $new = self::stringAt($pasted, 'untils', 0, 'recurrence');
+        $this->write(self::intAt($this->day(self::MONDAY), 'version'), [self::clear('10:00', '10:30')], self::MONDAY);
+        $renamed = $this->saveRecurrence(self::intAt($this->day(self::WEDNESDAY), 'version'), [self::work('09:15', '09:45', 'OPS-7', 'Point')], self::weekly(until: self::WEDNESDAY), $id, self::WEDNESDAY);
+        $erased = $this->saveRecurrence(self::intAt($pasted, 'version'), [self::clear('10:00', '10:30')], null, $new, self::THURSDAY);
+
+        // When on annule le changement du mercredi, puis l'effacement du jeudi.
+        $this->undo(self::intAt($renamed, 'version'), [self::linked(self::daily('09:15', '09:45'), $id)], $renamed, self::WEDNESDAY);
+        $this->undo(self::intAt($erased, 'version'), [self::linked(self::daily('10:00', '10:30'), $new)], $erased, self::THURSDAY);
+
+        // Then la collée revient, sauf le lundi.
+        self::assertSame(['10:00-10:30 OPS-12 « Daily » ↻collé'], self::arrows($this->day(self::FRIDAY), [$new => 'collé']));
+        self::assertSame([], self::listAt($this->day(self::MONDAY), 'blocks'));
+    }
+
+    public function testUneFoisRendueDUneColleeRemplaceeLeJourMemeNeSePerdPas(): void
+    {
+        // Given la série coupée le mercredi, collée le jeudi, sa fois du vendredi effacée ; puis la
+        // collée changée le jeudi, changement annulé, le temps de rendre le vendredi, et rétabli.
+        [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
+        $cut = $this->saveRecurrence(self::intAt($this->day(self::WEDNESDAY), 'version'), [self::clear('09:15', '09:45')], null, $id, self::WEDNESDAY);
+        $pasted = $this->saveRecurrence(self::intAt($this->day(self::THURSDAY), 'version'), [self::daily('10:00', '10:30')], self::weekly(), null, self::THURSDAY, $id);
+        $new = self::stringAt($pasted, 'untils', 0, 'recurrence');
+        $friday = $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('10:00', '10:30')], self::FRIDAY);
+        $point = self::work('10:00', '10:30', 'OPS-7', 'Point');
+        $renamed = $this->saveRecurrence(self::intAt($pasted, 'version'), [$point], self::weekly(), $new, self::THURSDAY);
+        $last = self::stringAt($renamed, 'untils', 1, 'recurrence');
+        $undone = $this->undo(self::intAt($renamed, 'version'), [self::linked(self::daily('10:00', '10:30'), $new)], $renamed, self::THURSDAY);
+        $this->undo(self::intAt($friday, 'version'), [self::linked(self::daily('10:00', '10:30'), $new)], date: self::FRIDAY);
+        $redone = $this->redo(self::intAt($undone, 'version'), [self::linked($point, $last)], $renamed, self::THURSDAY);
+
+        // When on l'efface avec les suivantes, et qu'on annule la coupe.
+        $this->saveRecurrence(self::intAt($redone, 'version'), [self::clear('10:00', '10:30')], null, $last, self::THURSDAY);
+        $this->undo(self::intAt($cut, 'version'), [self::linked(self::daily('09:15', '09:45'), $id)], $cut, self::WEDNESDAY);
+
+        // Then la série revient, le vendredi compris.
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::FRIDAY), [$id => 'daily']));
+        self::assertSame(['09:15-09:45 OPS-12 « Daily » ↻daily'], self::arrows($this->day(self::MONDAY), [$id => 'daily']));
+    }
+
     public function testColleeLeJourDUneFoisEffaceeElleSYPoseEtReprendLesSuivantes(): void
     {
         [$id] = $this->repeat(0, self::daily('09:15', '09:45'));
@@ -1048,24 +1281,6 @@ final class RecurrenceHoursTest extends WebTestCase
     }
 
     /**
-     * Annuler, comme la page : chaque créneau d'avant, relié à la récurrence qui l'avait posé,
-     * les fins que le geste annulé avait changées rendues, et le drapeau qui dit qu'une journée
-     * d'avant revient.
-     *
-     * @param list<array<string, ?string>> $changes
-     * @param array<mixed>                 $saved   la réponse de l'enregistrement annulé, avec ses fins
-     *
-     * @return array<mixed>
-     */
-    private function undo(int $version, array $changes, array $saved, string $date = self::TODAY): array
-    {
-        [$status, $day] = $this->send('PATCH', '/api/days/'.$date.'/slots', ['version' => $version, 'changes' => $changes, 'recurrences' => self::rewinds($saved, true), 'restores' => true]);
-        self::assertSame(200, $status, json_encode($day, \JSON_THROW_ON_ERROR));
-
-        return $day;
-    }
-
-    /**
      * Le poker planning de chaque mardi, déplacé : coupé avec les suivantes le mardi 20, puis
      * collé le mercredi 21 à la même heure, chaque mercredi.
      *
@@ -1094,87 +1309,5 @@ final class RecurrenceHoursTest extends WebTestCase
     private function rewound(int $version, array $changes, array $saved, bool $undo, string $date): array
     {
         return $this->send('PATCH', '/api/days/'.$date.'/slots', ['version' => $version, 'changes' => $changes, 'recurrences' => self::rewinds($saved, $undo)] + ($undo ? ['restores' => true] : []));
-    }
-
-    /**
-     * Rétablir, comme la page : chaque créneau d'après, et les fins d'après.
-     *
-     * @param list<array<string, ?string>> $changes
-     * @param array<mixed>                 $saved
-     *
-     * @return array<mixed>
-     */
-    private function redo(int $version, array $changes, array $saved, string $date = self::TODAY): array
-    {
-        return $this->writeWith($version, $changes, self::rewinds($saved, false), $date);
-    }
-
-    /**
-     * Les fins qu'annuler ($undo) ou rétablir rendent, d'après celles que l'enregistrement a rendues.
-     *
-     * @param array<mixed> $saved
-     *
-     * @return list<array<string, ?string>>
-     */
-    private static function rewinds(array $saved, bool $undo): array
-    {
-        $rewinds = [];
-        foreach (self::listAt($saved, 'untils') as $until) {
-            $before = self::at($until, 'before');
-            $after = self::at($until, 'after');
-            self::assertTrue(null === $before || \is_string($before));
-            self::assertTrue(null === $after || \is_string($after));
-            $rewinds[] = ['recurrence' => self::stringAt($until, 'recurrence'), 'from' => $undo ? $after : $before, 'to' => $undo ? $before : $after];
-        }
-
-        return $rewinds;
-    }
-
-    /**
-     * Chaque paire de récurrences de la base, telle qu'elle est : aucune ne croise l'autre
-     * après aujourd'hui.
-     */
-    private function assertNoClash(): void
-    {
-        $entityManager = static::getContainer()->get(EntityManagerInterface::class);
-        $entityManager->clear();
-        $today = static::getContainer()->get(UserCalendar::class)->today();
-        $repository = static::getContainer()->get(RecurrenceRepository::class);
-        $recurrences = $repository->findAll();
-        $clash = RecurrenceClash::after($today, $repository, static::getContainer()->get(DaySendRepository::class));
-        foreach ($recurrences as $one) {
-            foreach ($recurrences as $other) {
-                if ($one !== $other) {
-                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
-                }
-            }
-        }
-    }
-
-    /**
-     * Tout ce qu'une écriture laisserait : les journées et leurs versions, leurs créneaux, les
-     * récurrences et leurs fins, les fois détachées.
-     *
-     * @return array<string, mixed>
-     */
-    private function written(): array
-    {
-        $connection = $this->connection();
-
-        return [
-            'days' => $connection->fetchAllAssociative('SELECT date, version, objective FROM day ORDER BY date'),
-            'slots' => $connection->fetchAllAssociative('SELECT day.date, slot.start, slot.kind, slot.ticket, slot.comment, HEX(slot.recurrence_id) AS recurrence FROM slot JOIN day ON day.id = slot.day_id ORDER BY day.date, slot.start'),
-            'recurrences' => $connection->fetchAllAssociative('SELECT HEX(id) AS id, start, "end", first_day, until, posed_through FROM recurrence ORDER BY id'),
-            'skips' => $this->skips(),
-        ];
-    }
-
-    /**
-     * @return list<array{field: string, message: string}>
-     */
-    private static function taken(string $name): array
-    {
-        // Les guillemets tiennent à leur mot, par des espaces insécables.
-        return [['field' => 'recurrence.rhythm', 'message' => "Ce créneau est déjà pris par la récurrence «\u{a0}{$name}\u{a0}»."]];
     }
 }

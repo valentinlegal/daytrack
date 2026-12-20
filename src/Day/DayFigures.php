@@ -29,6 +29,19 @@ final readonly class DayFigures
     }
 
     /**
+     * @return array{worked: int, remaining: int, balance: int, projectedEnd: ?string}
+     */
+    public function toArray(): array
+    {
+        return [
+            'worked' => $this->worked,
+            'remaining' => $this->remaining,
+            'balance' => $this->balance,
+            'projectedEnd' => null === $this->projectedEnd ? null : Quarter::format($this->projectedEnd),
+        ];
+    }
+
+    /**
      * @param ?int $now l'heure qu'il est, en minutes depuis minuit, si la journée est
      *                  celle d'aujourd'hui ; null pour tout autre jour
      */

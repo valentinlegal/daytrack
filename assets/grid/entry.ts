@@ -241,6 +241,26 @@ export function aimsAtEmptyRange(grid: Grid, target: EntryTarget): boolean {
     return Quarter.span(target.quarters) !== null && target.quarters.every((quarter) => grid.at(quarter) === null);
 }
 
+/**
+ * Le ticket que les quarts d'heure visés portent déjà : celui du bloc ou de la partie qu'on
+ * modifie ; pour Nouveau ticket, celui qu'ils portent tous, s'ils en portent un seul. Le
+ * garder s'enregistre comme une saisie déjà faite. Vide sinon.
+ */
+export function keptTicket(grid: Grid, target: EntryTarget): string {
+    if (target.kind !== 'new') {
+        return draftOf(target).ticket;
+    }
+    const tickets = new Set(
+        target.quarters.map((quarter) => {
+            const cell = grid.at(quarter);
+
+            return cell?.kind === 'work' ? cell.ticket : '';
+        }),
+    );
+
+    return tickets.size === 1 ? ([...tickets][0] ?? '') : '';
+}
+
 /** Ce que la fenêtre montre à l'ouverture. */
 export function draftOf(target: EntryTarget): EntryDraft {
     const content = target.kind === 'edit' ? target.block.content : target.kind === 'part' ? target.content : null;

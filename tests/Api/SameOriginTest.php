@@ -4,6 +4,8 @@ namespace App\Tests\Api;
 
 use App\Tests\Support\DayApi;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Routing\Route;
+use Symfony\Component\Routing\RouterInterface;
 
 /**
  * Une autre page ouverte dans le navigateur ne peut pas faire écrire DayTrack.
@@ -58,6 +60,26 @@ final class SameOriginTest extends WebTestCase
         self::assertSame(200, $status);
 
         self::assertCount(8, $this->rows());
+    }
+
+    public function testLeServeurMcpNOuvreAucunePorteHttp(): void
+    {
+        // Given : le client MCP le lance sur le poste, par STDIO (config/packages/mcp.yaml).
+        $initialize = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => ['protocolVersion' => '2025-06-18', 'capabilities' => [], 'clientInfo' => ['name' => 'evil', 'version' => '1']]];
+
+        // When / Then : ni à l'adresse par défaut du bundle, ni à celle de sa recette, même
+        // depuis la page de DayTrack.
+        foreach (['/mcp', '/mcp/daytrack'] as $path) {
+            [$status] = $this->send('POST', $path, $initialize, ['HTTP_ACCEPT' => 'application/json, text/event-stream'] + self::SAME_ORIGIN);
+            self::assertSame(404, $status, $path);
+        }
+        // Ni à une autre adresse : le bundle nomme le contrôleur de chaque serveur « mcp.server.<nom>.controller ».
+        $mcp = array_filter(iterator_to_array(static::getContainer()->get(RouterInterface::class)->getRouteCollection()), static function (Route $route): bool {
+            $controller = $route->getDefault('_controller');
+
+            return \is_string($controller) && str_starts_with($controller, 'mcp.server.');
+        });
+        self::assertSame([], array_keys($mcp));
     }
 
     public function testLireResteOuvert(): void

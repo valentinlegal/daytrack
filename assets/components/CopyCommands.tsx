@@ -71,6 +71,38 @@ export function useCopy(): { copy: Copy; run: (text: string) => void; reset: () 
 }
 
 /**
+ * Le bouton qui copie, et sa confirmation à la même place, deux secondes : les deux contenus
+ * s'y superposent, chacun centré, pour qu'il ne bouge pas sous le pointeur et que la coche
+ * reste contre son texte.
+ */
+export function CopyButton({
+    primary = false,
+    copied,
+    wording,
+    onCopy,
+}: {
+    primary?: boolean;
+    copied: boolean;
+    wording: CopyWording;
+    onCopy: () => void;
+}) {
+    return (
+        <Button size="sm" variant={primary ? 'primary' : 'secondary'} onClick={onCopy}>
+            <span className="grid">
+                <span className={`${LAYER} ${copied ? 'invisible' : ''}`}>
+                    <CopyIcon />
+                    {wording.copy}
+                </span>
+                <span className={`${LAYER} ${copied ? '' : 'invisible'}`}>
+                    <CheckIcon onPrimary={primary} />
+                    {wording.copied}
+                </span>
+            </span>
+        </Button>
+    );
+}
+
+/**
  * Ce que dit la copie : une seule région, là dès l'ouverture, c'est ce qui se dit quand
  * elle change. Le refus s'y lit aussi à l'écran ; la confirmation, au lecteur d'écran.
  */
@@ -117,7 +149,6 @@ export function CopyCommandsWindow({
 }) {
     const { copy, run, reset } = useCopy();
     const laterRef = useRef<HTMLButtonElement>(null);
-    const copied = copy?.state === 'copied';
 
     const close = () => {
         reset();
@@ -143,26 +174,14 @@ export function CopyCommandsWindow({
                     <Button ref={laterRef} size="sm" onClick={close}>
                         Plus tard
                     </Button>
-                    <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
+                    <CopyButton
+                        primary
+                        copied={copy?.state === 'copied'}
+                        wording={wording}
+                        onCopy={() => {
                             run(commands);
                         }}
-                    >
-                        {/* Les deux contenus occupent la même place, chacun centré : le bouton ne
-                            bouge pas sous le pointeur, et la coche reste contre son texte. */}
-                        <span className="grid">
-                            <span className={`${LAYER} ${copied ? 'invisible' : ''}`}>
-                                <CopyIcon />
-                                {wording.copy}
-                            </span>
-                            <span className={`${LAYER} ${copied ? '' : 'invisible'}`}>
-                                <CheckIcon onPrimary />
-                                {wording.copied}
-                            </span>
-                        </span>
-                    </Button>
+                    />
                 </>
             }
         >

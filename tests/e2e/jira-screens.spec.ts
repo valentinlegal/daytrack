@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { daysFrom, weekday, writeDay } from './day';
+import { daysFrom, type Entry, weekday, writeDay } from './day';
 import { doubleClickSlot, openSampleDay, ticketWindow } from './editing';
 import {
     expect,
@@ -19,7 +19,8 @@ import { pinFooter } from './settings';
 /**
  * Les écrans de Jira relié : la bienvenue — `premier`, `premier-erreur`, `premier-aide`,
  * `premier-perimetre`, `premier-aide-refus` —, la fenêtre Nouveau ticket sur un ticket
- * introuvable ou au jeton refusé — `introuvable`, `ajout-jeton` —, le bandeau — `jeton`,
+ * introuvable ou au jeton refusé — `introuvable`, `ajout-jeton` —, Modifier le ticket sur un
+ * bloc dont Jira ne connaît plus le ticket — `edition-introuvable` —, le bandeau — `jeton`,
  * `jeton-perimetre` —, et les réglages — `reglages-aide`, `reglages-erreur`,
  * `reglages-perimetre`. Chacun a sa capture de référence à 1440 × 900 dans les deux
  * thèmes, `jeton-perimetre` aussi à 1024 × 720, et son contrôle d'accessibilité.
@@ -77,6 +78,8 @@ const SCREENS: {
     expectedErrors?: RegExp[];
     /** Une journée d'exemple « en-cours » sous l'écran, plutôt que rien. */
     day?: boolean;
+    /** Les saisies de cette journée, quand ce ne sont pas celles de l'exemple. */
+    entries?: readonly Entry[];
     /** Se compare aussi à 1024 × 720 : le bandeau y perd sa seconde phrase. */
     reflows?: 1280;
     reach: (page: Page, date: string) => Promise<void>;
@@ -221,6 +224,22 @@ const SCREENS: {
             await page.mouse.move(0, 0);
         },
     },
+    {
+        // Après tous les autres : il ne déplace les jours d'aucun.
+        name: 'edition-introuvable',
+        jira: { state: 'connected', unknown: 'not_found' },
+        day: true,
+        // Le bloc de 09:30 sur SHOP-2 : le Jira simulé l'accepte, celui de la page ne le connaît pas.
+        entries: ENTRIES.map((entry) => (entry.start === '09:30' ? { ...entry, ticket: 'SHOP-2' } : entry)),
+        reach: async (page) => {
+            // Comme `edition` : la fenêtre sous le quart d'heure double-cliqué.
+            await doubleClickSlot(page, '10:15', 320);
+            const ticket = ticketWindow(page, 'Modifier le ticket').getByLabel('Ticket');
+            await expect(ticket).toHaveAccessibleDescription(
+                "Jira ne trouve plus ce ticket. Ses heures seront refusées à l'envoi.",
+            );
+        },
+    },
 ];
 
 test.describe('les écrans de Jira relié', () => {
@@ -243,7 +262,7 @@ test.describe('les écrans de Jira relié', () => {
                         await page.setViewportSize(viewport);
                         await page.emulateMedia({ colorScheme: scheme });
                         if (screen.day === true) {
-                            await writeDay(request, date, ENTRIES);
+                            await writeDay(request, date, screen.entries ?? ENTRIES);
                             await openSampleDay(page, date);
                         }
 

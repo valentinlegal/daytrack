@@ -52,8 +52,8 @@ export function SettingsRow({
 }) {
     return (
         <div
-            className={`flex gap-6 border-line not-first:border-t ${compact ? 'py-3' : 'py-4'} ${
-                stack ? 'flex-col items-start gap-3' : 'items-center justify-between'
+            className={`flex border-line not-first:border-t ${compact ? 'py-3' : 'py-4'} ${
+                stack ? 'flex-col items-start gap-3' : 'items-center justify-between gap-6'
             }`}
         >
             {children}

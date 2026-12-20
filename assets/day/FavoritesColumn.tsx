@@ -10,10 +10,12 @@ import type { Favorite } from '../favorites/favorites';
 import { moved } from '../favorites/favorites';
 import { tintOf } from '../jira/ticketInfo';
 import { useTickets } from '../jira/TicketsContext';
+import { saveOnEnter } from '../useSaveShortcut';
+import type { FavoriteForm } from './favoriteForm';
 import { menuShortcut } from './shortcuts';
 import { TicketChip } from './TicketChip';
-import { ignoreHeldEnter, saveOnEnter, TicketField, useTicketField } from './TicketField';
-import type { FavoriteForm, Favorites } from './useFavorites';
+import { ignoreHeldEnter, TicketField, useTicketField } from './TicketField';
+import type { Favorites } from './useFavorites';
 
 /**
  * La colonne de gauche : l'en-tête et son +, le formulaire d'ajout en tête de liste, les

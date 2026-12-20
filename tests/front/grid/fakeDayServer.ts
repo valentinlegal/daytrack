@@ -17,6 +17,7 @@ import {
     type TimedSchedule,
 } from '../../../assets/grid/recurrence';
 import type { Violation } from '../../../assets/serverApi';
+import { carriedSkips, setSkip, type Skip, skipKey } from './skipCarrier';
 
 /**
  * Un serveur des journées en mémoire, aussi strict que le vrai (src/Controller/Api/
@@ -95,16 +96,6 @@ interface StoredDay {
     /** Jira a des heures d'elle que DayTrack y a écrites : un envoi a réussi depuis le dernier renvoi vide. */
     inJira?: boolean;
     quarters: Map<number, Slot>;
-}
-
-/**
- * Une fois détachée, que rien ne repose ni ne prévoit plus ; retenue (held), c'est une fois que
- * la journée mise à 0h00 a retirée, et qu'un objectif rendu lui rendra (src/Entity/RecurrenceSkip.php).
- */
-interface Skip {
-    readonly id: string;
-    readonly date: string;
-    readonly held: boolean;
 }
 
 /** Ce qu'une écriture fait de la journée, qui lui arrive avec ses fois prévues d'avant le geste, par quart d'heure. */
@@ -387,8 +378,8 @@ export class FakeDayServer {
      * (RecurrenceRepository::skippedAfter) : elles ne prennent plus son créneau. Celles qu'un
      * objectif à 0h00 retient le gardent.
      */
-    skippedOf(id: string): string[] {
-        return [...this.skips.values()]
+    skippedOf(id: string, skips: ReadonlyMap<string, Skip> = this.skips): string[] {
+        return [...skips.values()]
             .filter((skip) => skip.id === id && !skip.held && (this.today === null || skip.date > this.today))
             .map((skip) => skip.date)
             .sort();
@@ -515,11 +506,16 @@ export class FakeDayServer {
                 return { status: 'invalid', violations: [{ field: 'recurrences', message: refused }] };
             }
         }
+        // Les fois sautées des autres jours suivent celle qui revient (SkipCarrier).
+        const carried = this.rewoundSkips(untils, ends, date);
         // Une fin rendue qui la prolonge ne la ramène pas sur un créneau qu'une autre a pris
         // depuis : jamais deux récurrences sur un créneau. Le geste se refuse comme sur des
         // créneaux changés ailleurs, sans rien écrire.
         for (const rewind of untils) {
-            if (isLonger(rewind.to, rewind.from) && this.clash(this.stored(rewind.recurrence), ends) !== null) {
+            if (
+                isLonger(rewind.to, rewind.from) &&
+                this.clash(this.stored(rewind.recurrence), ends, carried) !== null
+            ) {
                 return { status: 'stale', day: this.read(date) };
             }
         }
@@ -541,7 +537,7 @@ export class FakeDayServer {
         }
         // Une fois sautée a libéré son créneau, qu'une autre a pu prendre depuis : annuler ne l'y
         // ramène pas, après aujourd'hui (ClashGuard::assertReturnFree).
-        if (this.relinkTakes(date, changes, ends)) {
+        if (this.relinkTakes(date, changes, ends, carried)) {
             return { status: 'stale', day: this.read(date) };
         }
         // Rétablir ne détache de nouveau qu'une fois que la journée ne porte pas
@@ -569,6 +565,7 @@ export class FakeDayServer {
                 for (const [id, until] of ends) {
                     this.endOn(id, until, date);
                 }
+                this.replaceSkips(carried);
                 const quarters = new Map<number, Stored | null>();
                 const links = new Map<number, string>();
                 for (const change of changes) {
@@ -591,7 +588,7 @@ export class FakeDayServer {
                 this.changeOccurrences(written, date, quarters, kept, before, restores);
                 for (const id of new Set(returned.values())) {
                     if (isDeclaredOff(written)) {
-                        this.skips.set(skipKey(id, date), { id, date, held: true });
+                        this.setSkip(id, date, true);
                     } else {
                         this.skips.delete(skipKey(id, date));
                     }
@@ -599,7 +596,7 @@ export class FakeDayServer {
                 // Menée ailleurs par le geste refait, elle n'a plus rien à sauter ce jour-là.
                 for (const id of new Set(detaches)) {
                     if (fallsOn(this.stored(id), date)) {
-                        this.skips.set(skipKey(id, date), { id, date, held: false });
+                        this.setSkip(id, date, false);
                     } else {
                         this.skips.delete(skipKey(id, date));
                     }
@@ -837,7 +834,7 @@ export class FakeDayServer {
                 !wrote(recurrence) &&
                 kept.some((other) => recurrence.start < other.end && other.start < recurrence.end)
             ) {
-                this.skips.set(skipKey(recurrence.id, date), { id: recurrence.id, date, held: false });
+                this.setSkip(recurrence.id, date, false);
             } else {
                 kept.push(recurrence);
             }
@@ -949,6 +946,7 @@ export class FakeDayServer {
             this.changeOccurrences(day, date, all, new Map(), planned);
             // Elle ne va plus jusqu'à ce jour : rien n'est à y sauter.
             this.skips.delete(skipKey(old.id, date));
+            this.withdrawnSkips(old, before, date);
 
             return;
         }
@@ -976,6 +974,7 @@ export class FakeDayServer {
         }
         this.endOn(old.id, cut, date);
         untils.push({ recurrence: old.id, before, after: old.until });
+        this.withdrawnSkips(old, before, date);
         const created = this.create(kept, start, end, rule, date);
         this.assertMovedLonger(old, before, created);
         // Une collée remplacée le jour même de son collage passe la main (DayWriter::saveRecurrence).
@@ -983,7 +982,7 @@ export class FakeDayServer {
             created.follows = { id: old.id, cutOn: nextDay(old.until) };
         }
         // Au même rythme, la nouvelle reprend la suite de l'ancienne : ses fois sautées après ce
-        // jour, détachées ou retenues, le restent. Annuler la coupe les laisse à la nouvelle, retirée.
+        // jour, détachées ou retenues, le restent.
         if (sameRhythm(created.rhythm, old.rhythm)) {
             this.carry(old.id, created.id, date);
         }
@@ -1056,10 +1055,15 @@ export class FakeDayServer {
         );
     }
 
+    /** L'identifiant de la dernière récurrence créée : ils se rangent dans l'ordre de leur création. */
+    private lastCreated(): string {
+        return `01900000-0000-7000-8000-${String(this.created).padStart(12, '0')}`;
+    }
+
     private create(content: Stored, start: number, end: number, rule: RecurrenceRule, date: string): StoredRecurrence {
         this.created += 1;
         const recurrence: StoredRecurrence = {
-            id: `01900000-0000-7000-8000-${String(this.created).padStart(12, '0')}`,
+            id: this.lastCreated(),
             content,
             start,
             end,
@@ -1131,12 +1135,16 @@ export class FakeDayServer {
      * d'aucune, ni un jour à venir déjà envoyé. `ends` sont les fins qu'un geste leur rend avant
      * d'écrire.
      */
-    private clash(candidate: StoredRecurrence, ends: ReadonlyMap<string, string | null> = new Map()): string | null {
+    private clash(
+        candidate: StoredRecurrence,
+        ends: ReadonlyMap<string, string | null> = new Map(),
+        skips: ReadonlyMap<string, Skip> = this.skips,
+    ): string | null {
         const timed = (recurrence: StoredRecurrence): Recurrence => ({
             ...recurrence,
             until: ends.has(recurrence.id) ? (ends.get(recurrence.id) ?? null) : recurrence.until,
             // Une fois détachée ou effacée ne prend plus son créneau.
-            skipped: this.skippedOf(recurrence.id),
+            skipped: this.skippedOf(recurrence.id, skips),
         });
         const others = [...this.recurrences.values()].filter((other) => other.id !== candidate.id).map(timed);
         const schedule: TimedSchedule = timed(candidate);
@@ -1155,6 +1163,7 @@ export class FakeDayServer {
         date: string,
         changes: readonly SlotChange[],
         ends: ReadonlyMap<string, string | null>,
+        skips: ReadonlyMap<string, Skip>,
     ): boolean {
         const today = this.today;
         if (today === null || date <= today) {
@@ -1166,7 +1175,7 @@ export class FakeDayServer {
         });
         const timed = (recurrence: StoredRecurrence): Recurrence => ({
             ...ended(recurrence),
-            skipped: this.skippedOf(recurrence.id),
+            skipped: this.skippedOf(recurrence.id, skips),
         });
         const linked = new Set(
             changes.flatMap((change) => (change.recurrence === undefined ? [] : [change.recurrence])),
@@ -1175,7 +1184,7 @@ export class FakeDayServer {
 
         return [...linked].some((id) => {
             const recurrence = this.recurrences.get(id);
-            if (recurrence === undefined || !this.skippedOf(id).includes(date)) {
+            if (recurrence === undefined || !this.skippedOf(id, skips).includes(date)) {
                 return false;
             }
 
@@ -1185,7 +1194,7 @@ export class FakeDayServer {
                     other.start < recurrence.end &&
                     recurrence.start < other.end &&
                     fallsOn(ended(other), date) &&
-                    !this.skippedOf(other.id).includes(date) &&
+                    !this.skippedOf(other.id, skips).includes(date) &&
                     !closed.includes(date) &&
                     firstClash(timed(recurrence), timed(other), today, closed) === null,
             );
@@ -1381,10 +1390,62 @@ export class FakeDayServer {
 
     /** Cette fois-là est détachée, ou retenue ; une fois déjà détachée le reste. */
     private skip(id: string, date: string, held: boolean): void {
-        const key = skipKey(id, date);
-        if (!this.skips.has(key)) {
-            this.skips.set(key, { id, date, held });
+        if (!this.skips.has(skipKey(id, date))) {
+            this.setSkip(id, date, held);
         }
+    }
+
+    /** Cette fois-là est détachée, ou retenue, quoi qu'elle ait été avant. */
+    private setSkip(id: string, date: string, held: boolean): void {
+        setSkip(this.skips, id, date, held, this.lastCreated());
+    }
+
+    private replaceSkips(skips: ReadonlyMap<string, Skip>): void {
+        const replaced = [...skips];
+        this.skips.clear();
+        replaced.forEach(([key, skip]) => this.skips.set(key, skip));
+    }
+
+    /** Une collée que la fenêtre retire rend ses fois sautées à sa coupée (SkipCarrier::afterWithdrawal). */
+    private withdrawnSkips(old: StoredRecurrence, before: string | null, date: string): void {
+        this.replaceSkips(this.rewoundSkips([{ recurrence: old.id, from: before, to: old.until }], new Map(), date));
+    }
+
+    /**
+     * Les fois sautées, ces fins rendues (SkipCarrier::afterRewind) : celles d'une coupe, l'ancienne et
+     * la nouvelle, ou celle d'une collée. Une seule des deux est là à la fois ; encore là toutes les
+     * deux, chacune garde les siennes. Une collée remplacée le jour même rend les siennes à sa coupée.
+     */
+    private rewoundSkips(
+        untils: readonly UntilRewind[],
+        ends: ReadonlyMap<string, string | null>,
+        date: string,
+        skips: ReadonlyMap<string, Skip> = this.skips,
+    ): ReadonlyMap<string, Skip> {
+        const rewound = [...untils].sort((a, b) => a.recurrence.localeCompare(b.recurrence));
+        const last = rewound.pop();
+        if (last === undefined) {
+            return skips;
+        }
+        const newer = this.stored(last.recurrence);
+        const limit = withdrawnUntil(newer);
+        const previous = rewound.pop();
+        const older = previous === undefined ? this.sourceOf(newer, ends) : this.stored(previous.recurrence);
+        if (older === undefined || (last.from !== limit && last.to !== limit)) {
+            return skips;
+        }
+        const there = (until: string | null) => until === null || until >= newer.firstDay;
+        const until = this.endOf(older, ends);
+        const leaves = last.to === limit;
+        // La fin d'une coupée ne dit pas jusqu'où elle allait : sa coupe est un autre geste.
+        const left = leaves ? last.from : (previous?.from ?? null);
+        const after = date > limit ? date : limit;
+        const stays = there(until) && there(previous === undefined ? until : previous.from);
+        const carried = stays ? skips : carriedSkips(skips, older, newer, leaves, left, after, this.lastCreated());
+
+        return previous !== undefined && this.withdrawn(older, ends)
+            ? this.rewoundSkips([previous], ends, date, carried)
+            : carried;
     }
 
     private poseOn(recurrence: StoredRecurrence, date: string): void {
@@ -1538,10 +1599,7 @@ export class FakeDayServer {
             return end === null || end >= date;
         };
         if (recurrence.follows !== null && !this.withdrawn(recurrence, ends)) {
-            let source = this.recurrences.get(recurrence.follows.id);
-            while (source !== undefined && this.withdrawn(source, ends) && source.follows !== null) {
-                source = this.recurrences.get(source.follows.id);
-            }
+            const source = this.sourceOf(recurrence, ends);
             if (source !== undefined && !this.withdrawn(source, ends) && reaches(source, recurrence.firstDay)) {
                 return `Rétablissez d'abord la coupe du ${dayLabel(recurrence.follows.cutOn)}.`;
             }
@@ -1560,6 +1618,16 @@ export class FakeDayServer {
         const follower = this.liveFollowers(id, ends).find((live) => reaches(recurrence, live.firstDay));
 
         return follower === undefined ? null : `Annulez d'abord le collage du ${dayLabel(follower.firstDay)}.`;
+    }
+
+    /** La coupée que continue cette collée ; retirée, celle qu'elle continuait (RecurrenceRepository::sourceOf). */
+    private sourceOf(pasted: StoredRecurrence, ends: ReadonlyMap<string, string | null>): StoredRecurrence | undefined {
+        let source = pasted.follows === null ? undefined : this.recurrences.get(pasted.follows.id);
+        while (source !== undefined && this.withdrawn(source, ends) && source.follows !== null) {
+            source = this.recurrences.get(source.follows.id);
+        }
+
+        return source;
     }
 
     /** Les collées encore là qui la continuent, une collée retirée renvoyant aux siennes (DayWriter::liveFollowers). */
@@ -2151,10 +2219,6 @@ function linksIfFalls(recurrence: StoredRecurrence, date: string, quarters: read
 /** La fin qui la retire : la veille de son premier jour, où elle ne tombe jamais. */
 function withdrawnUntil(recurrence: StoredRecurrence): string {
     return previousDay(recurrence.firstDay);
-}
-
-function skipKey(id: string, date: string): string {
-    return `${id} ${date}`;
 }
 
 function isUuid(value: string): boolean {

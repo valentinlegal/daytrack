@@ -18,6 +18,7 @@ import { firstRefusal, UNSAVED } from '../serverApi';
 import { useReturns } from '../useReturns';
 import { useStore } from '../useStore';
 import { pointedQuarter } from './columnMeasure';
+import { type FavoriteForm, unsavedForm } from './favoriteForm';
 import { favoriteMessage, notice } from './messages';
 import { startPointerDrag } from './pointerDrag';
 import { setPointerLength } from './pointerLength';
@@ -26,24 +27,6 @@ import { ignoreHeldEnter } from './TicketField';
 import { shapeRefusal, TicketSave } from './ticketSave';
 import type { BlockDropTarget } from './useGridDrag';
 import type { GridEditing } from './useGridEditing';
-
-/** Le formulaire en tête de liste, ou à la place d'un favori qu'on renomme. */
-export interface FavoriteForm {
-    /** Change à chaque ouverture : un nouveau formulaire repart de son contenu. */
-    readonly key: number;
-    /** Le favori renommé ; null pour un ajout. */
-    readonly favorite: Favorite | null;
-    readonly draft: string;
-    /** Le refus, sous le champ. */
-    readonly error: string | null;
-    /**
-     * Change à chaque enregistrement refusé : le curseur revient au champ, où est le
-     * message. Zéro sinon.
-     */
-    readonly refused: number;
-    /** Un enregistrement attend sa réponse. */
-    readonly sending: boolean;
-}
 
 /**
  * Ce qu'on glisse : un favori, vers une autre place de la liste ou un quart d'heure de
@@ -93,8 +76,12 @@ export interface Favorites {
      * Enregistre le formulaire ouvert avant un geste qui ouvre autre chose, comme sur un clic
      * à côté. La promesse dit s'il s'est fermé ; refusé, il reste ouvert avec son message,
      * le curseur dans son champ.
+     *
+     * @param leavingPage la page se ferme : rien n'attend Jira (ticketSave.ts)
      */
-    readonly leave: () => Promise<boolean>;
+    readonly leave: (leavingPage?: boolean) => Promise<boolean>;
+    /** Le formulaire ouvert tient une saisie à enregistrer ; ni un ajout vide, ni un nom inchangé. */
+    readonly unsaved: () => boolean;
     readonly cancel: () => void;
     /**
      * Échap, d'où que soit le curseur, ferme le formulaire ouvert sans rien enregistrer —
@@ -316,7 +303,7 @@ export function useFavorites({
      * pas — le serveur laisse passer un ticket qu'une saisie porte déjà, il ne le refuserait
      * pas tout seul —, et l'ajout attend la réponse de Jira quand il cherche encore.
      */
-    const submit = (): Promise<boolean> => {
+    const submit = (leavingPage = false): Promise<boolean> => {
         const shown = form;
         if (shown === null) {
             return Promise.resolve(true);
@@ -328,6 +315,7 @@ export function useFavorites({
 
         return save.run({
             check: renamed === null ? formCheckRef.current : null,
+            leavingPage,
             sending: shown.sending,
             refusal: renamed !== null ? null : shown.draft.trim() === '' ? MISSING_TICKET : shapeRefusal(shown.draft),
             refuse,
@@ -378,14 +366,14 @@ export function useFavorites({
      * Un clic à côté du formulaire l'enregistre, comme on quitte une cellule de tableur.
      * Un ajout encore vide n'a rien à enregistrer : le formulaire se ferme.
      */
-    const leaveForm = (): Promise<boolean> => {
-        if (form !== null && form.favorite === null && form.draft.trim() === '' && save.current === null) {
+    const leaveForm = (leavingPage = false): Promise<boolean> => {
+        if (form !== null && form.favorite === null && !unsavedForm(form) && save.current === null) {
             close(form);
 
             return Promise.resolve(true);
         }
 
-        return submit();
+        return submit(leavingPage);
     };
 
     // Le + de l'en-tête ne compte pas : son propre clic fait de même (openAdd), sans rouvrir
@@ -681,6 +669,7 @@ export function useFavorites({
             void submit();
         },
         leave: leaveForm,
+        unsaved: () => form !== null && unsavedForm(form),
         cancel: () => {
             cancel();
         },

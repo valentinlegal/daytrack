@@ -5,8 +5,8 @@ import { TICKET_SHAPE_REFUSAL } from './messages';
 
 /**
  * Les règles d'un champ Ticket — la fenêtre de ticket, le formulaire d'ajout d'un favori —,
- * écrites une fois : sa forme se juge quand on le quitte, un ticket que Jira ne connaît pas
- * bloque l'enregistrement, qui attend sa réponse quand il cherche encore, et un seul
+ * écrites une fois : sa forme se juge quand on le quitte, un ticket tapé que Jira ne connaît
+ * pas bloque l'enregistrement, qui attend sa réponse quand il cherche encore, et un seul
  * enregistrement part à la fois. Ce que l'écran en montre est dans TicketField.tsx.
  */
 
@@ -33,6 +33,11 @@ export interface SaveSteps<T> {
      * nom, une pause, un effacement.
      */
     readonly check: TicketCheck | null;
+    /**
+     * La page se ferme, et la réponse de Jira n'arriverait plus : rien ne l'attend, pas même
+     * l'enregistrement déjà en route, et le serveur vérifie le ticket. Un refus déjà dit tient.
+     */
+    readonly leavingPage?: boolean;
     /**
      * L'écran montre encore l'enregistrement en route, alors que sa réponse est arrivée : un
      * geste fait avant qu'il l'ait montrée. C'est elle qui vaut pour lui, et rien ne repart.
@@ -61,12 +66,15 @@ export interface SaveSteps<T> {
  * fois : Entrée répétée, un clic à côté pendant qu'il est en route, un autre geste qui
  * quitte la fenêtre attendent le sien, sans en lancer un second.
  *
- * Un ticket que Jira ne connaît pas ne part pas, quel que soit le geste. Quand Jira le
+ * Un ticket tapé que Jira ne connaît pas ne part pas, quel que soit le geste. Quand Jira le
  * cherche encore, ou n'a pas pu le vérifier, l'enregistrement attend sa réponse, l'écran
- * le montrant en route : introuvable, rien ne s'écrit et le refus se dit sous le champ.
+ * le montrant en route : introuvable, rien ne s'écrit et le refus se dit sous le champ. Seule
+ * la page qui se ferme n'attend plus.
  */
 export class TicketSave {
     private pending: Promise<boolean> | null = null;
+    /** Fait partir l'enregistrement en route sans attendre davantage Jira. */
+    private stopWaiting: () => void = () => undefined;
     /** Ce qu'a donné le dernier enregistrement parti : fini, la fenêtre fermée, ou non. */
     private answered = false;
 
@@ -78,6 +86,10 @@ export class TicketSave {
     /** La promesse dit si c'est fini, la fenêtre fermée ; refusée, elle reste ouverte. */
     run<T>(steps: SaveSteps<T>): Promise<boolean> {
         if (this.pending !== null) {
+            if (steps.leavingPage === true) {
+                this.stopWaiting();
+            }
+
             return this.pending;
         }
         if (steps.sending) {
@@ -93,7 +105,14 @@ export class TicketSave {
         if (typeof write === 'boolean') {
             return Promise.resolve(write);
         }
-        const pending = (steps.check?.known() ?? Promise.resolve(true)).then(async (exists) => {
+        const answer = steps.leavingPage === true ? undefined : steps.check?.known();
+        const stopped = new Promise<boolean>((resolve) => {
+            this.stopWaiting = () => {
+                resolve(true);
+            };
+        });
+        const ready = answer === undefined ? Promise.resolve(true) : Promise.race([answer, stopped]);
+        const pending = ready.then(async (exists) => {
             if (!exists) {
                 this.pending = null;
                 this.answered = false;

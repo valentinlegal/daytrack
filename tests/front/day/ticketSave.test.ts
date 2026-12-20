@@ -150,6 +150,37 @@ describe('l’enregistrement d’un champ Ticket', () => {
         expect(save.current).toBeNull();
     });
 
+    it('la page se ferme : part sans attendre Jira, mais jamais sur un ticket qu’il a déjà refusé', async () => {
+        const { steps, recorded } = recorder({ check: searching().check, leavingPage: true });
+        void new TicketSave().run(recorded);
+        await Promise.resolve();
+        expect(steps).toEqual(['start', 'write']);
+
+        const unknown = recorder({ check: { refused: true, known: () => undefined }, leavingPage: true });
+        expect(await new TicketSave().run(unknown.recorded)).toBe(false);
+        expect(unknown.steps).toEqual([`refuse ${TICKET_NOT_FOUND}`]);
+    });
+
+    it('la page se ferme : l’enregistrement qui attendait Jira part aussitôt, une seule fois', async () => {
+        const save = new TicketSave();
+        const jira = searching();
+        const first = recorder({ check: jira.check });
+        const leaving = recorder({ check: jira.check, leavingPage: true });
+        const done = save.run(first.recorded);
+
+        expect(save.run(leaving.recorded)).toBe(done);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(first.steps).toEqual(['start', 'write']);
+        expect(leaving.steps).toEqual([]);
+
+        // On reste, et Jira répond enfin : c'est le serveur qui a jugé le ticket.
+        jira.answer(false);
+        first.written.resolve('saved');
+        expect(await done).toBe(true);
+        expect(first.steps).toEqual(['start', 'write', 'settle saved']);
+    });
+
     it('sans ticket à vérifier — un nom, une pause —, n’attend pas Jira', async () => {
         const save = new TicketSave();
         const { steps, written, recorded } = recorder({ check: null });

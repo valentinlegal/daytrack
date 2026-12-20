@@ -97,6 +97,8 @@ Le Daily, le déjeuner, le point d'un mardi sur deux : réglés une fois dans le
 
 **Vos chiffres du jour, de jour comme de nuit.** Le temps travaillé, le reste, le solde et l'heure de fin prévue, pauses déduites. En clair ou en sombre, avec vos jours travaillés, l'objectif de chacun et vos couleurs par type de ticket.
 
+**Votre agent IA peut remplir vos journées pour vous.** Un agent IA compatible MCP y pose vos tickets, les corrige, crée vos récurrences, change vos réglages et envoie la journée quand vous le lui demandez : un message à coller suffit, dans [Aller plus loin](#aller-plus-loin).
+
 ## Installer
 
 Avec Docker :
@@ -190,6 +192,39 @@ Pour revenir en arrière, reprenez l'image `ghcr.io/valentinlegal/daytrack:1.1.0
 </details>
 
 ## Aller plus loin
+
+<details>
+<summary><strong>Brancher un agent IA compatible MCP</strong></summary>
+
+Il lit vos journées, y pose vos tickets, les corrige, crée vos récurrences, change vos réglages et envoie vos journées sur Jira quand vous le lui demandez, avec les mêmes contrôles que l'écran. Il ne touche jamais à la liaison avec Jira ni à votre jeton. Il doit tourner sur la machine qui héberge DayTrack.
+
+Collez ce message dans une conversation avec votre agent IA. Vous le retrouvez dans les réglages de DayTrack, section « Serveur MCP » :
+
+```text
+Ajoutez un serveur MCP nommé « daytrack », pour tous mes projets. Il se lance avec : docker exec -i daytrack php bin/console mcp:server daytrack
+```
+
+**À la main.** S'il n'y arrive pas, ajoutez le serveur vous-même dans sa configuration. Beaucoup d'applications la lisent dans un fichier JSON de cette forme :
+
+```json
+{
+  "mcpServers": {
+    "daytrack": {
+      "command": "docker",
+      "args": ["exec", "-i", "daytrack", "php", "bin/console", "mcp:server", "daytrack"]
+    }
+  }
+}
+```
+
+Relancez ensuite l'application. Si la connexion échoue :
+
+- l'application ne trouve pas `docker` : écrivez à la place son chemin complet, celui que donne `which docker`, ou `where docker` sur Windows ;
+- votre conteneur ne s'appelle pas `daytrack`, comme après une installation de DayTrack 1 : `docker ps` donne son nom, à écrire à la place du premier `daytrack`, juste après `-i`.
+
+> **Il agit en votre nom**, jusque dans Jira. Beaucoup d'applications savent vous demander votre accord avant chaque geste : c'est à régler chez elles.
+
+</details>
 
 <details>
 <summary><strong>Sauvegarder et restaurer</strong></summary>

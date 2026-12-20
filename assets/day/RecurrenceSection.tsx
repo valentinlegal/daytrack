@@ -6,6 +6,7 @@ import { DayToggle } from '../components/DayToggle';
 import { Field, FieldError } from '../components/Field';
 import { ErrorIcon } from '../components/icons';
 import { RadioGroup } from '../components/RadioGroup';
+import { saveOnEnter } from '../useSaveShortcut';
 import { WEEK, weekdayLetter, weekdayTitle } from './calendar';
 import {
     type MonthChoice,
@@ -17,7 +18,6 @@ import {
     toggleDay,
 } from './recurrenceDraft';
 import type { RecurrencePlan } from './recurrencePlan';
-import { saveOnEnter } from './TicketField';
 import {
     alternateLabel,
     alternationNote,

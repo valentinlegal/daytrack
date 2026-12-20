@@ -82,9 +82,19 @@ final readonly class SendView
             // Un objet même vide : le navigateur y cherche un ticket par son identifiant.
             'outcomes' => (object) array_map(static fn (?TicketFailure $failure): ?string => $failure?->value, $this->outcomes),
             'removed' => $this->removed,
-            'inJira' => (object) array_map(static fn (int $seconds): int => (int) round($seconds / 60), $this->inJira),
+            'inJira' => (object) $this->minutesInJira(),
             'vanished' => $this->vanished,
         ];
+    }
+
+    /**
+     * Ce que la relecture a trouvé dans Jira, en minutes, comme les temps de la journée.
+     *
+     * @return array<string, int>
+     */
+    public function minutesInJira(): array
+    {
+        return array_map(static fn (int $seconds): int => (int) round($seconds / 60), $this->inJira);
     }
 
     /**

@@ -10,8 +10,10 @@ use App\Recurrence\ClashGuard;
 use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
 use App\Recurrence\RecurrenceRefused;
+use App\Recurrence\RecurrenceReshape;
 use App\Recurrence\RecurrenceSpec;
 use App\Recurrence\SeenRecurrence;
+use App\Recurrence\SkipCarrier;
 use App\Recurrence\UntilChange;
 use App\Recurrence\UntilRewind;
 use App\Repository\DayRepository;
@@ -49,6 +51,7 @@ final readonly class DayWriter
         private DaySendRepository $sends,
         private ClashGuard $guard,
         private DayOpener $opener,
+        private SkipCarrier $skips,
     ) {
     }
 
@@ -105,6 +108,7 @@ final readonly class DayWriter
                     $this->assertMoved($read[$rewind->recurrence->toRfc4122()], $read);
                 }
             }
+            $this->skips->afterRewind($rewinds, $read, $date);
             // Annuler ne relie un quart d'heure qu'à une récurrence qui tombe ce jour-là.
             foreach ($links as $id) {
                 if (!$read[$id->toRfc4122()]->fallsOn($date)) {
@@ -188,9 +192,9 @@ final readonly class DayWriter
                     throw new StaleDay();
                 }
             }
-            $content = self::oneContent($changes);
+            $content = RecurrenceReshape::oneContent($changes);
             if (null === $old) {
-                if (null === $spec || null === $content || !self::oneRange(array_keys($changes))) {
+                if (null === $spec || null === $content || !RecurrenceReshape::oneRange(array_keys($changes))) {
                     throw RecurrenceRefused::notOneRange();
                 }
                 $starts = array_keys($changes);
@@ -229,6 +233,7 @@ final readonly class DayWriter
                 // depuis une fois d'avant, elle y reviendrait comme ailleurs, comme une série
                 // d'agenda qu'on prolonge.
                 $this->recurrences->unskip($old, $date);
+                $this->skips->afterWithdrawal($old, $before, $date);
 
                 return;
             }
@@ -236,7 +241,7 @@ final readonly class DayWriter
             // longues ou plus courtes quand la grille l'allonge ou le raccourcit. Relié hors de la
             // plage de sa récurrence, un quart d'heure ne se rendrait plus par annuler
             // (LinksMatchRecurrences) : tout autre geste se refuse.
-            $hours = self::hoursAfter($old, $changes);
+            $hours = RecurrenceReshape::hoursAfter($old, $changes);
             if (null === $hours) {
                 throw RecurrenceRefused::notOneRange();
             }
@@ -256,13 +261,14 @@ final readonly class DayWriter
             }
             $this->endOn($old, $date <= $old->firstDay ? $old->withdrawnUntil() : $date->modify('-1 day'));
             $untils[] = UntilChange::of($old, $before);
+            $this->skips->afterWithdrawal($old, $before, $date);
             $new = new Recurrence($content, $start, $end, $spec->rhythm, $date, $spec->until, max($date, $today));
             $this->assertMovedLonger($old, $before, $new);
             // Au même rythme — un autre ticket ou commentaire, d'autres heures, sa fin peut-être —, la nouvelle
             // reprend la suite de l'ancienne : ses fois effacées ou détachées après ce jour le
             // restent, sans prendre leur créneau, et celles qu'un jour à 0h00 retient lui
-            // reviendront avec son objectif. Annuler la coupe les laisse à la nouvelle, retirée,
-            // où elles ne comptent plus : rétablir la refait telle quelle.
+            // reviendront avec son objectif. Annuler puis rétablir la coupe les font passer de
+            // l'une à l'autre, avec celles sautées depuis (SkipCarrier).
             $carried = $spec->rhythm->equals($old->rhythm()) ? $this->recurrences->skipsAfter($old, $date) : [];
             $this->guard->assertFree($new, $carried);
             // Une collée remplacée le jour même de son collage, retirée, passe la main : la nouvelle
@@ -395,8 +401,8 @@ final readonly class DayWriter
     {
         $locked = fn (Uuid $id): ?Recurrence => $read[$id->toRfc4122()] ?? $this->lockedRecurrence($id);
         if (!$recurrence->isWithdrawn() && null !== $recurrence->cutOn) {
-            $source = $this->liveSource($recurrence, $locked);
-            if (null !== $source && $source->reaches($recurrence->firstDay)) {
+            $source = $this->recurrences->sourceOf($recurrence);
+            if (null !== $source && !$source->isWithdrawn() && $source->reaches($recurrence->firstDay)) {
                 throw RecurrenceRefused::cutFirst($recurrence->cutOn);
             }
             $twin = $this->pastedTwin($recurrence, $locked);
@@ -433,35 +439,16 @@ final readonly class DayWriter
     }
 
     /**
-     * La coupée encore là que continue cette collée : la sienne, ou, retirée, celle qu'elle
-     * continuait elle-même. Null s'il n'y en a pas.
-     *
-     * @param \Closure(Uuid): ?Recurrence $locked
-     */
-    private function liveSource(Recurrence $recurrence, \Closure $locked): ?Recurrence
-    {
-        $source = null === $recurrence->follows ? null : $locked($recurrence->follows);
-        while (null !== $source && $source->isWithdrawn() && null !== $source->follows) {
-            $source = $locked($source->follows);
-        }
-
-        return null === $source || $source->isWithdrawn() ? null : $source;
-    }
-
-    /**
      * Une autre collée encore là de la même coupe, dont la période croise celle de cette collée ;
      * null s'il n'y en a pas. La coupe se cherche en remontant les maillons retirés, comme sa
-     * coupée (liveSource) : une collée remplacée le jour même, ou recoupée ce jour-là, continue
+     * coupée (RecurrenceRepository::sourceOf) : une collée remplacée le jour même, ou recoupée ce jour-là, continue
      * encore la même.
      *
      * @param \Closure(Uuid): ?Recurrence $locked
      */
     private function pastedTwin(Recurrence $recurrence, \Closure $locked): ?Recurrence
     {
-        $source = null === $recurrence->follows ? null : $locked($recurrence->follows);
-        while (null !== $source && $source->isWithdrawn() && null !== $source->follows) {
-            $source = $locked($source->follows);
-        }
+        $source = $this->recurrences->sourceOf($recurrence);
         foreach (null === $source ? [] : $this->liveFollowers($source, $locked) as $pasted) {
             if (!$pasted->id->equals($recurrence->id) && $recurrence->reaches($pasted->firstDay) && $pasted->reaches($recurrence->firstDay)) {
                 return $pasted;
@@ -509,55 +496,6 @@ final readonly class DayWriter
         }
 
         return null;
-    }
-
-    /**
-     * Les heures d'une récurrence changée à partir de cette fois, [début, fin], ou null si le
-     * geste ne s'y prête pas. La fenêtre écrit dans sa plage — un autre ticket ou commentaire,
-     * un autre rythme —, et ses heures ne changent pas. La grille l'allonge, d'un contenu
-     * identique au sien qui prolonge sa plage, ou la raccourcit, en effaçant son haut ou son
-     * bas : ses heures deviennent sa plage d'avant, plus ce qui la prolonge, ou moins ce qui
-     * s'en efface, d'un seul tenant et jamais vide. Rien d'autre : ni un autre contenu hors de sa
-     * plage, ni un effacement qui la couperait en deux, ni les deux à la fois, qui la déplacerait.
-     *
-     * @param array<int, ?SlotContent> $changes
-     *
-     * @return ?array{int, int}
-     */
-    private static function hoursAfter(Recurrence $old, array $changes): ?array
-    {
-        $own = $old->quarters();
-        $content = self::oneContent($changes);
-        if (null !== $content && [] === array_diff(array_keys($changes), $own)) {
-            return [$old->start, $old->end];
-        }
-        $quarters = array_fill_keys($own, true);
-        $erased = false;
-        $added = false;
-        foreach ($changes as $start => $cell) {
-            if (null === $cell) {
-                if (!isset($quarters[$start])) {
-                    return null;
-                }
-                unset($quarters[$start]);
-                $erased = true;
-            } elseif ($cell->equals($old->content())) {
-                $added = $added || !\in_array($start, $own, true);
-                $quarters[$start] = true;
-            } else {
-                return null;
-            }
-        }
-        // L'un ou l'autre : allonger et raccourcir d'un même geste la déplacerait.
-        if ($erased && $added) {
-            return null;
-        }
-        $starts = array_keys($quarters);
-        if ([] === $starts || !self::oneRange($starts)) {
-            return null;
-        }
-
-        return [min($starts), max($starts) + Quarter::MINUTES];
     }
 
     /**
@@ -853,38 +791,6 @@ final readonly class DayWriter
     private static function isLonger(?\DateTimeImmutable $until, ?\DateTimeImmutable $than): bool
     {
         return null !== $than && (null === $until || $until > $than);
-    }
-
-    /**
-     * Le seul contenu que la fenêtre écrit, ou null si elle en écrit plusieurs, ou efface.
-     *
-     * @param array<int, ?SlotContent> $changes
-     */
-    private static function oneContent(array $changes): ?SlotContent
-    {
-        $first = reset($changes);
-        if (null === $first || false === $first) {
-            return null;
-        }
-        foreach ($changes as $content) {
-            if (null === $content || !$content->equals($first)) {
-                return null;
-            }
-        }
-
-        return $first;
-    }
-
-    /**
-     * Des quarts d'heure qui se suivent, sans trou.
-     *
-     * @param list<int> $starts
-     */
-    private static function oneRange(array $starts): bool
-    {
-        sort($starts);
-
-        return [] !== $starts && end($starts) - $starts[0] === (\count($starts) - 1) * Quarter::MINUTES;
     }
 
     /**

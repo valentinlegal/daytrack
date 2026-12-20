@@ -26,6 +26,15 @@ framework:
         Symfony\Component\HttpKernel\Exception\NotFoundHttpException:
             log_level: info
 
+    # Un client MCP qui boucle ne martèle pas Jira par le serveur MCP (src/Mcp/). La page,
+    # elle, ne l'appelle qu'au fil des gestes de l'utilisateur.
+    rate_limiter:
+        mcp_jira:
+            # Une fenêtre fixe : passé trente appels, le refus dit quand la minute finit, et tout repart.
+            policy: fixed_window
+            limit: 30
+            interval: '1 minute'
+
     http_client:
         scoped_clients:
             # Ce qui part vers Jira : en HTTPS seulement, sans suivre de redirection

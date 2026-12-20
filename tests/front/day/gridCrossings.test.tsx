@@ -1046,6 +1046,29 @@ describe('la journée relue au retour sur la page', () => {
         expect(bench.shown()).toEqual(bench.slow.ranges());
     });
 
+    it('sous Modifier le ticket d’un bloc dont Jira ne connaît plus le ticket, son commentaire changé ailleurs : Nouveau ticket enregistre le sien', async () => {
+        // Given le bloc de 14:00 sur un ticket que Jira ne connaît plus, ouvert, un autre
+        // commentaire tapé, et son commentaire changé dans un autre onglet.
+        const lost: SlotChange = { ...HOUR, ticket: 'SHOP-999' };
+        const bench = mountGrid({ blocks: [lost], top: 885 });
+        bench.press('ArrowDown');
+        bench.press('Enter');
+        bench.type('SHOP-999', 'Revue');
+        bench.elsewhere({ ...lost, comment: 'Ailleurs' });
+        bench.comeBack();
+        await bench.drain();
+        expect(bench.editing.window?.target.kind).toBe('new');
+        expect(bench.editing.window?.errors.general).toBe(STALE);
+
+        // When Entrée : ses quarts d'heure gardent leur ticket.
+        bench.enter();
+        await bench.drain();
+
+        // Then son commentaire est écrit.
+        expect(bench.editing.window).toBeNull();
+        expect(bench.slow.ranges()).toEqual([['14:00', '15:00', 'work', 'SHOP-999', 'Revue']]);
+    });
+
     it('sous Modifier le ticket, un bloc supprimé ailleurs : Nouveau ticket prend sa place, et Échap n’écrit rien', async () => {
         const bench = mountGrid({ blocks: [HOUR], top: 885 });
         editing(bench);

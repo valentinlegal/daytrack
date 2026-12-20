@@ -12,7 +12,7 @@
 # l'empreinte. Les deux se remontent ensemble, volontairement, par un commit comme un
 # autre. L'empreinte est celle de la liste multi-architecture : les deux architectures
 # tirent la même version.
-FROM dunglas/frankenphp:1.14.1-php8.5-alpine@sha256:c249f279255f4d49742e4cce05e0b6e47e09e4df6ff4beaf593d0e7d28c7a61c AS base
+FROM dunglas/frankenphp:1.14.2-php8.5-alpine@sha256:1bc06e68b544a4b195fc9ca41e5720637861ce44c8d47e2cd760d3f56a7ecb00 AS base
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ HEALTHCHECK --start-period=1m --start-interval=1s CMD curl -f http://localhost:2
 
 # Composer, figé par son empreinte comme les images : il écrit vendor/, qui part dans l'image
 # publiée. Les étages qui installent les paquets PHP n'en prennent que le binaire.
-FROM composer/composer:2.11.3-bin@sha256:2990de2e55e336422625cdac47b76dcf66a19e5b624d9c8b2f2c30a016242a58 AS composer
+FROM composer/composer:2.11.4-bin@sha256:d3e0428ae2845c9a97ffc106720a3eacd8316729f976b760b29c226a84fce6af AS composer
 
 
 # Étage de développement : l'étage commun, plus le confort qui n'a rien à faire en

@@ -6,7 +6,10 @@ use App\Day\Quarter;
 use App\Day\SlotContent;
 use App\Day\UserCalendar;
 use App\Entity\Recurrence;
+use App\Recurrence\RecurrenceClash;
 use App\Recurrence\Rhythm;
+use App\Repository\DaySendRepository;
+use App\Repository\RecurrenceRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Assert;
 use Symfony\Component\Uid\Uuid;
@@ -97,6 +100,58 @@ trait RecurrenceApi
         Assert::assertSame(200, $status, json_encode($day, \JSON_THROW_ON_ERROR));
 
         return $day;
+    }
+
+    /**
+     * Annuler, comme la page : chaque créneau d'avant, relié à la récurrence qui l'avait posé,
+     * les fins que le geste annulé avait changées rendues, et le drapeau qui dit qu'une journée
+     * d'avant revient.
+     *
+     * @param list<array<string, ?string>> $changes
+     * @param array<mixed>                 $saved   la réponse de l'enregistrement annulé, avec ses fins ; vide pour un geste qui n'en change aucune
+     *
+     * @return array<mixed>
+     */
+    protected function undo(int $version, array $changes, array $saved = [], string $date = self::TODAY): array
+    {
+        [$status, $day] = $this->send('PATCH', '/api/days/'.$date.'/slots', ['version' => $version, 'changes' => $changes, 'recurrences' => [] === $saved ? [] : self::rewinds($saved, true), 'restores' => true]);
+        Assert::assertSame(200, $status, json_encode($day, \JSON_THROW_ON_ERROR));
+
+        return $day;
+    }
+
+    /**
+     * Rétablir, comme la page : chaque créneau d'après, et les fins d'après.
+     *
+     * @param list<array<string, ?string>> $changes
+     * @param array<mixed>                 $saved
+     *
+     * @return array<mixed>
+     */
+    protected function redo(int $version, array $changes, array $saved, string $date = self::TODAY): array
+    {
+        return $this->writeWith($version, $changes, self::rewinds($saved, false), $date);
+    }
+
+    /**
+     * Les fins qu'annuler ($undo) ou rétablir rendent, d'après celles que l'enregistrement a rendues.
+     *
+     * @param array<mixed> $saved
+     *
+     * @return list<array<string, ?string>>
+     */
+    protected static function rewinds(array $saved, bool $undo): array
+    {
+        $rewinds = [];
+        foreach (self::listAt($saved, 'untils') as $until) {
+            $before = self::at($until, 'before');
+            $after = self::at($until, 'after');
+            Assert::assertTrue(null === $before || \is_string($before));
+            Assert::assertTrue(null === $after || \is_string($after));
+            $rewinds[] = ['recurrence' => self::stringAt($until, 'recurrence'), 'from' => $undo ? $after : $before, 'to' => $undo ? $before : $after];
+        }
+
+        return $rewinds;
     }
 
     /**
@@ -298,6 +353,54 @@ trait RecurrenceApi
         sort($skips);
 
         return $skips;
+    }
+
+    /**
+     * Tout ce qu'une écriture laisserait, colonne par colonne : les journées, leurs créneaux, les
+     * récurrences et les fois détachées. Comparé avant et après un refus, il n'a pas bougé.
+     *
+     * @return array<string, list<array<string, mixed>>>
+     */
+    protected function written(): array
+    {
+        return array_map($this->connection()->fetchAllAssociative(...), [
+            'days' => 'SELECT * FROM day ORDER BY date',
+            'slots' => 'SELECT day.date, slot.* FROM slot JOIN day ON day.id = slot.day_id ORDER BY day.date, slot.start',
+            'recurrences' => 'SELECT * FROM recurrence ORDER BY id',
+            'skips' => 'SELECT * FROM recurrence_skip ORDER BY recurrence_id, date',
+        ]);
+    }
+
+    /**
+     * Le refus d'un créneau qu'une autre récurrence a pris, nommée par $name.
+     *
+     * @return list<array{field: string, message: string}>
+     */
+    protected static function taken(string $name): array
+    {
+        // Les guillemets tiennent à leur mot, par des espaces insécables.
+        return [['field' => 'recurrence.rhythm', 'message' => "Ce créneau est déjà pris par la récurrence «\u{a0}{$name}\u{a0}»."]];
+    }
+
+    /**
+     * Chaque paire de récurrences de la base, telle qu'elle est : aucune ne croise l'autre après
+     * aujourd'hui, les jours qu'un envoi ferme comptant pour aucune.
+     */
+    protected function assertNoClash(): void
+    {
+        $container = static::getContainer();
+        $container->get(EntityManagerInterface::class)->clear();
+        $today = $container->get(UserCalendar::class)->today();
+        $repository = $container->get(RecurrenceRepository::class);
+        $recurrences = $repository->findAll();
+        $clash = RecurrenceClash::after($today, $repository, $container->get(DaySendRepository::class));
+        foreach ($recurrences as $one) {
+            foreach ($recurrences as $other) {
+                if ($one !== $other) {
+                    Assert::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
+                }
+            }
+        }
     }
 
     protected function setWorkingDay(int $day, bool $worked): void

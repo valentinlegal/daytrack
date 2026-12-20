@@ -5,7 +5,7 @@ import { typedTicket } from '../grid/entry';
 import { normalizeTicket } from '../grid/grid';
 import { lookupWarning } from '../jira/lookupMessages';
 import { type Lookup, NO_CHECK, type TicketCheck, useTicketLookup } from '../jira/useTicketLookup';
-import { isSaveShortcut } from '../useSaveShortcut';
+import { saveOnEnter } from '../useSaveShortcut';
 import { rewrite } from './rewrite';
 import { ticketError } from './ticketSave';
 
@@ -13,6 +13,8 @@ import { ticketError } from './ticketSave';
 interface TicketFieldState {
     readonly lookup: Lookup;
     readonly check: TicketCheck;
+    /** Le ticket tapé est celui que la saisie porte déjà. */
+    readonly kept: boolean;
 }
 
 /**
@@ -20,17 +22,14 @@ interface TicketFieldState {
  * crochet qui enregistre le lit dans `checkRef` : un autre geste qui quitte la fenêtre
  * n'enregistre rien que Jira ait refusé, et attend sa réponse.
  *
- * @param kept le ticket que la saisie porte déjà ; vide pour une saisie neuve. Le garder
- *             n'attend pas Jira, qui ne peut pas le vérifier : changer un commentaire n'a pas
- *             à dépendre de lui. Seule une recherche en cours s'attend.
+ * @param kept le ticket que la saisie porte déjà (keptTicket) ; vide pour une saisie neuve.
+ *             Le garder s'enregistre sans attendre Jira, même s'il ne le connaît plus, comme
+ *             une saisie déjà faite : un avertissement le dit, et l'envoi dira ce que Jira refuse.
  */
 export function useTicketField(typed: string, kept: string, checkRef: RefObject<TicketCheck>): TicketFieldState {
     const { lookup, check } = useTicketLookup(typed);
     const unchanged = normalizeTicket(typed) === normalizeTicket(kept);
-    const checked: TicketCheck = {
-        refused: check.refused,
-        known: () => (unchanged && lookup.status !== 'searching' ? undefined : check.known()),
-    };
+    const checked = unchanged ? NO_CHECK : check;
     useEffect(() => {
         checkRef.current = checked;
     });
@@ -41,22 +40,7 @@ export function useTicketField(typed: string, kept: string, checkRef: RefObject<
         [checkRef],
     );
 
-    return { lookup, check: checked };
-}
-
-/**
- * Entrée enregistre, une fois : une touche tenue ne renvoie pas l'enregistrement à chaque
- * répétition. Ctrl/⌘+S fait de même : c'est Entrée qu'il prend dans une fenêtre où l'on saisit.
- */
-export function saveOnEnter(save: () => void) {
-    return (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        if (event.key === 'Enter' || isSaveShortcut(event.nativeEvent)) {
-            event.preventDefault();
-            if (!event.repeat) {
-                save();
-            }
-        }
-    };
+    return { lookup, check: checked, kept: unchanged };
 }
 
 /**
@@ -91,7 +75,7 @@ interface TicketFieldProps extends Omit<
  * Le champ Ticket de la fenêtre de ticket et du formulaire d'ajout d'un favori. Le ticket
  * se récrit pendant la frappe sans déplacer le curseur, sa forme se juge quand on quitte le
  * champ, un ticket que Jira ne connaît pas se dit dessous, et ce qui empêche de le vérifier
- * aussi, sans le refuser.
+ * aussi, sans le refuser, comme un ticket gardé que Jira ne connaît plus.
  */
 export function TicketField({ ref, field, value, refusal, onTicket, onLeave, onEnter, ...props }: TicketFieldProps) {
     return (
@@ -100,7 +84,7 @@ export function TicketField({ ref, field, value, refusal, onTicket, onLeave, onE
             mono
             value={value}
             error={ticketError(refusal, field.check)}
-            warning={lookupWarning(field.lookup)}
+            warning={lookupWarning(field.lookup, field.kept)}
             onChange={(event) => {
                 onTicket(rewrite(event.target, typedTicket));
             }}

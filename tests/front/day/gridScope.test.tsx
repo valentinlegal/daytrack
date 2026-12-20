@@ -6,7 +6,7 @@ import type { SlotChange } from '../../../assets/grid/changes';
 import type { RecurrenceResult, WriteResult } from '../../../assets/grid/daySession';
 import type { UntilRewind } from '../../../assets/grid/history';
 import type { RecurrenceRule, SeenRecurrence } from '../../../assets/grid/recurrence';
-import { TICKET_NOT_FOUND } from '../../../assets/jira/lookupMessages';
+import { TICKET_GONE, TICKET_NOT_FOUND } from '../../../assets/jira/lookupMessages';
 import { LOOKUP_DELAY } from '../../../assets/jira/useTicketLookup';
 import { FakeDayServer } from '../grid/fakeDayServer';
 import { type Range, rangesOf } from '../grid/support';
@@ -1045,8 +1045,8 @@ describe('un bloc qui revient dont Jira ne connaît plus le ticket', () => {
             await openAt(bench, NINE);
             await pauseTyping(bench);
             await bench.drain();
-            // Le champ le dit, et Enregistrer reste grisé ; la corbeille, elle, efface.
-            expect(dialog().textContent).toContain(TICKET_NOT_FOUND);
+            // Le champ en avertit ; la corbeille efface.
+            expect(dialog().textContent).toContain(TICKET_GONE);
             press(dialog().querySelector<HTMLButtonElement>('button[aria-label="Effacer"]') ?? document.body);
         } else {
             bench.select([540, 555]);
@@ -1107,6 +1107,54 @@ describe('un bloc qui revient dont Jira ne connaît plus le ticket', () => {
             expect(bench.slow.server.isSkipped(id, DATE)).toBe(choice === 'once');
         },
     );
+
+    it('change son commentaire par un clic à côté une fois que Jira a dit ne plus le connaître, qui ne fait qu’en avertir', async () => {
+        // Given le Daily ouvert, Jira ayant dit qu'il ne connaît plus son ticket : un avertissement, pas une erreur.
+        const bench = mountScreen({ recurrences: [LOST], top: 540 });
+        await openAt(bench, NINE);
+        await pauseTyping(bench);
+        await bench.drain();
+        expect(dialog().textContent).toContain(TICKET_GONE);
+        expect(dialog().textContent).not.toContain(TICKET_NOT_FOUND);
+        expect(ticketField().getAttribute('aria-invalid')).toBeNull();
+
+        // When un autre commentaire, un clic à côté, puis « Cette fois seulement ».
+        bench.type('SHOP-999', 'Rétro');
+        bench.click(840);
+        await bench.drain();
+        expect(bench.question()?.action.question).toBe('modify');
+        bench.confirm();
+        await bench.drain();
+
+        // Then le commentaire est écrit, sur le même ticket.
+        expect(bench.editing.window).toBeNull();
+        expect(bench.shown()).toEqual([['09:00', '09:30', 'work', 'SHOP-999', 'Rétro']]);
+        expect(bench.shown()).toEqual(bench.slow.ranges());
+    });
+
+    it('s’arrête par Enregistrer une fois que Jira a dit ne plus le connaître', async () => {
+        // Given le Daily ouvert, Jira ayant dit qu'il ne connaît plus son ticket.
+        const bench = mountScreen({ recurrences: [LOST], top: 540 });
+        const id = daily(bench);
+        await openAt(bench, NINE);
+        await pauseTyping(bench);
+        await bench.drain();
+
+        // When la case décochée, Enregistrer, puis « Cette fois et les suivantes ».
+        press(checkbox());
+        expect(footerButton('Enregistrer').getAttribute('aria-disabled')).toBeNull();
+        press(footerButton('Enregistrer'));
+        await bench.drain();
+        expect(bench.question()?.action.question).toBe('stop');
+        bench.chooseScope('following');
+        bench.confirm();
+        await bench.drain();
+
+        // Then la récurrence s'arrête, et la fois du jour reste.
+        expect(bench.editing.window).toBeNull();
+        expect(bench.shown()).toEqual([['09:00', '09:30', 'work', 'SHOP-999', 'Daily']]);
+        expect(bench.slow.server.recurrence(id)?.until).toBe(EVE);
+    });
 });
 
 describe('un autre ticket, que Jira ne connaît pas, tapé dans un bloc qui revient', () => {

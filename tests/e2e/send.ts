@@ -1,6 +1,6 @@
 import type { APIRequestContext, Locator, Page, Route } from '@playwright/test';
 
-import { clearDay, SAME_ORIGIN, writeDay } from './day';
+import { clearDay, SAME_ORIGIN, shownDay, type ShownDay, writeDay } from './day';
 
 /**
  * L'envoi sur Jira, vu des parcours. Il part du serveur de l'application vers le Jira
@@ -57,30 +57,33 @@ export async function receivedWorklogs(request: APIRequestContext, date: string)
  */
 export async function clearSentDay(request: APIRequestContext, date: string): Promise<void> {
     await clearDay(request, date);
-    const cleared = (await sendOf(request, date)).send;
+    const cleared = (await shownDay(request, date)).send;
     if (cleared.attemptedAt !== null || cleared.state === 'sent') {
         await writeDay(request, date, [{ start: '07:00', end: '07:15', ticket: 'ESSAI-1' }]);
-        await sendDay(request, date);
-        await clearDay(request, date);
+        // Un envoi raté se dit, mais ne laisse pas cet essai dans la journée.
+        try {
+            await sendDay(request, date);
+        } finally {
+            await clearDay(request, date);
+        }
     }
-    if ((await sendOf(request, date)).send.state !== 'nothing') {
+    if ((await shownDay(request, date)).send.state !== 'nothing') {
         await sendDay(request, date);
     }
 }
 
-async function sendOf(
-    request: APIRequestContext,
-    date: string,
-): Promise<{ version: number; send: { state: string; attemptedAt: unknown } }> {
-    return (await (await request.get(`/api/days/${date}`)).json()) as {
-        version: number;
-        send: { state: string; attemptedAt: unknown };
-    };
-}
-
+/**
+ * Envoie la journée telle qu'elle est, et s'assure que Jira l'a reçue. Un envoi que Jira rate
+ * répond 200 comme un autre : son issue se lit dans la journée rendue — « sent », ou
+ * « nothing » quand, vidée, elle n'a plus rien dans Jira.
+ */
 async function sendDay(request: APIRequestContext, date: string): Promise<void> {
-    const { version } = await sendOf(request, date);
-    await request.post(`/api/days/${date}/send`, { headers: SAME_ORIGIN, data: { version } });
+    const { version } = await shownDay(request, date);
+    const response = await request.post(`/api/days/${date}/send`, { headers: SAME_ORIGIN, data: { version } });
+    const body = await response.text();
+    if (!response.ok() || !['sent', 'nothing'].includes((JSON.parse(body) as ShownDay).send.state)) {
+        throw new Error(`L'envoi du ${date} n'aboutit pas : ${String(response.status())} ${body}`);
+    }
 }
 
 /** Le bouton Jira, quel que soit son état. */

@@ -9,6 +9,7 @@ import { minuteOn, type UserMoment } from '../grid/clock';
 import type { DayApi } from '../grid/daySession';
 import { tabMemory } from '../grid/daySession';
 import { DaySessions } from '../grid/daySessions';
+import { keptTicket } from '../grid/entry';
 import type { Recurrence } from '../grid/recurrence';
 import { dayFigures } from '../grid/figures';
 import { recap } from '../grid/recap';
@@ -444,6 +445,7 @@ export function DayScreen({
                     editing.window === null || day === null ? null : initialRecurrence(editing.window.target, day)
                 }
                 linked={editing.window === null || day === null ? null : linkedRecurrence(editing.window.target, day)}
+                keptTicket={editing.window === null || day === null ? '' : keptTicket(day.grid, editing.window.target)}
                 ongoing={day?.ongoing ?? NO_RECURRENCES}
                 settledAhead={day?.settledAhead}
                 onRecurrence={editing.setRecurrence}

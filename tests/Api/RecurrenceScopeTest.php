@@ -150,7 +150,21 @@ final class RecurrenceScopeTest extends WebTestCase
 
         $new = self::stringAt($cut, 'untils', 1, 'recurrence');
         self::assertSame([], self::arrayAt($cut, 'recurrences', $new, 'skipped'));
-        self::assertSame([self::DAILY], self::arrows($this->day(self::FRIDAY), [$new => 'daily']));
+        $names = [$id => 'ancienne', $new => 'daily'];
+        self::assertSame([self::DAILY], self::arrows($this->day(self::FRIDAY), $names));
+
+        // Annuler la rend effacée de l'ancienne ; rétablir la montre de nouveau, comme la coupe.
+        $undone = $this->undo(self::intAt($cut, 'version'), [self::linked(self::daily(), $id)], $cut, self::THURSDAY);
+        self::assertSame([], self::arrows($this->day(self::FRIDAY), $names));
+        $redone = $this->redo(self::intAt($undone, 'version'), [self::linked(self::daily(), $new)], $cut, self::THURSDAY);
+        self::assertSame([self::DAILY], self::arrows($this->day(self::FRIDAY), $names));
+
+        // Effacée cette fois de la nouvelle, elle ne revient plus, ni en annulant ni en rétablissant.
+        $this->write(self::intAt($this->day(self::FRIDAY), 'version'), [self::clear('09:15', '09:30')], self::FRIDAY);
+        $undone = $this->undo(self::intAt($redone, 'version'), [self::linked(self::daily(), $id)], $cut, self::THURSDAY);
+        self::assertSame([], self::arrows($this->day(self::FRIDAY), $names));
+        $this->redo(self::intAt($undone, 'version'), [self::linked(self::daily(), $new)], $cut, self::THURSDAY);
+        self::assertSame([], self::arrows($this->day(self::FRIDAY), $names));
     }
 
     public function testModifierAvecLesSuivantesAuMemeRythmeGardeLaFoisQuUn0h00Retient(): void
@@ -695,58 +709,6 @@ final class RecurrenceScopeTest extends WebTestCase
     private static function retro(): array
     {
         return self::work('09:15', '09:30', 'OPS-12', 'Rétro');
-    }
-
-    /**
-     * Annuler, comme la page : chaque créneau d'avant, relié à la récurrence qui l'avait posé,
-     * les fins que le geste annulé avait changées rendues, et le drapeau qui dit qu'une journée
-     * d'avant revient.
-     *
-     * @param list<array<string, ?string>> $changes
-     * @param array<mixed>                 $saved   la réponse de l'enregistrement annulé, avec ses fins
-     *
-     * @return array<mixed>
-     */
-    private function undo(int $version, array $changes, array $saved = [], string $date = self::TODAY): array
-    {
-        [$status, $day] = $this->send('PATCH', '/api/days/'.$date.'/slots', ['version' => $version, 'changes' => $changes, 'recurrences' => [] === $saved ? [] : self::rewinds($saved, true), 'restores' => true]);
-        self::assertSame(200, $status, json_encode($day, \JSON_THROW_ON_ERROR));
-
-        return $day;
-    }
-
-    /**
-     * Rétablir, comme la page : chaque créneau d'après, et les fins d'après.
-     *
-     * @param list<array<string, ?string>> $changes
-     * @param array<mixed>                 $saved
-     *
-     * @return array<mixed>
-     */
-    private function redo(int $version, array $changes, array $saved, string $date = self::TODAY): array
-    {
-        return $this->writeWith($version, $changes, self::rewinds($saved, false), $date);
-    }
-
-    /**
-     * Les fins qu'annuler ($undo) ou rétablir rendent, d'après celles que l'enregistrement a rendues.
-     *
-     * @param array<mixed> $saved
-     *
-     * @return list<array<string, ?string>>
-     */
-    private static function rewinds(array $saved, bool $undo): array
-    {
-        $rewinds = [];
-        foreach (self::listAt($saved, 'untils') as $until) {
-            $before = self::at($until, 'before');
-            $after = self::at($until, 'after');
-            self::assertTrue(null === $before || \is_string($before));
-            self::assertTrue(null === $after || \is_string($after));
-            $rewinds[] = ['recurrence' => self::stringAt($until, 'recurrence'), 'from' => $undo ? $after : $before, 'to' => $undo ? $before : $after];
-        }
-
-        return $rewinds;
     }
 
     /**

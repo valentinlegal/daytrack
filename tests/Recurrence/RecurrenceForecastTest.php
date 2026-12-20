@@ -6,12 +6,9 @@ use App\Day\SlotContent;
 use App\Day\UserCalendar;
 use App\Dev\Jira\Catalog;
 use App\Entity\DaySend;
-use App\Recurrence\RecurrenceClash;
 use App\Recurrence\Rhythm;
 use App\Repository\DayRepository;
-use App\Repository\DaySendRepository;
 use App\Repository\JiraConnectionRepository;
-use App\Repository\RecurrenceRepository;
 use App\Sending\Worklog;
 use App\Tests\Support\DayApi;
 use App\Tests\Support\JiraApi;
@@ -1326,27 +1323,6 @@ final class RecurrenceForecastTest extends WebTestCase
         self::assertIsNumeric($count);
 
         return (int) $count;
-    }
-
-    /**
-     * Chaque paire de récurrences de la base : aucune ne croise l'autre après aujourd'hui, les
-     * jours qu'un envoi ferme comptant pour aucune.
-     */
-    private function assertNoClash(): void
-    {
-        $container = static::getContainer();
-        $container->get(EntityManagerInterface::class)->clear();
-        $today = $container->get(UserCalendar::class)->today();
-        $repository = $container->get(RecurrenceRepository::class);
-        $recurrences = $repository->findAll();
-        $clash = RecurrenceClash::after($today, $repository, $container->get(DaySendRepository::class));
-        foreach ($recurrences as $one) {
-            foreach ($recurrences as $other) {
-                if ($one !== $other) {
-                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
-                }
-            }
-        }
     }
 
     /**

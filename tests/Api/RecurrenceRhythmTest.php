@@ -171,7 +171,7 @@ final class RecurrenceRhythmTest extends WebTestCase
         // Toute la grille les croise : le 6 novembre, puis le 3 novembre — le soir, plus tôt.
         [$status, $body] = $this->putRecurrence(2, [self::pause('07:00', '20:00')], self::weekly([1, 2, 3, 4, 5]));
         self::assertSame(422, $status);
-        self::assertSame([['field' => 'recurrence.rhythm', 'message' => "Ce créneau est déjà pris par la récurrence «\u{a0}Soir\u{a0}»."]], $body['violations']);
+        self::assertSame(self::taken('Soir'), $body['violations']);
         // De 07:15 à 19:45 : elle les touche sans les croiser.
         [$all, $day] = $this->repeatWith(2, self::pause('07:15', '19:45'), self::weekly([1, 2, 3, 4, 5]));
         self::assertSame(['07:00-07:15 OPS-7 « Matin » ↻matin', '07:15-19:45 pause ↻pause', '19:45-20:00 OPS-7 « Soir » ↻soir'], self::arrows($day, [$morning => 'matin', $evening => 'soir', $all => 'pause']));

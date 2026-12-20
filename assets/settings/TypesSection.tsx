@@ -1,5 +1,5 @@
 import { DropdownMenu } from 'radix-ui';
-import type { FocusEvent, KeyboardEvent } from 'react';
+import { type FocusEvent, type KeyboardEvent, useState } from 'react';
 
 import { Button } from '../components/Button';
 import { GeneralError } from '../components/Field';
@@ -68,12 +68,24 @@ export function TypesSection({ editor, snapshot }: { editor: SettingsEditor; sna
  * deux sens, comme dans la grille qu'on voit.
  */
 function TintMenu({ type, onChoose }: { type: IssueTypeSetting; onChoose: (color: Tint) => void }) {
+    // La souris éteint l'anneau, le clavier le rallume : Chromium tient pour visible le
+    // focus que Radix et `focusChosen` posent, à l'ouverture comme au survol.
+    const [byPointer, setByPointer] = useState(false);
+
     return (
         // Sans voile : le reste de la page n'est pas caché au lecteur d'écran pendant
         // qu'on choisit, et un clic à côté ferme la grille sans rien choisir. Elle se pose
         // dans sa section, sans portail, pour que le lecteur d'écran la trouve dans un repère.
         <DropdownMenu.Root modal={false}>
-            <DropdownMenu.Trigger asChild>
+            <DropdownMenu.Trigger
+                asChild
+                onPointerDown={() => {
+                    setByPointer(true);
+                }}
+                onKeyDown={() => {
+                    setByPointer(false);
+                }}
+            >
                 <Button
                     size="sm"
                     aria-label={`Teinte ${of(type.name)}, ${TINT_NAMES[type.color].toLowerCase()}`}
@@ -92,7 +104,14 @@ function TintMenu({ type, onChoose }: { type: IssueTypeSetting; onChoose: (color
                 align="end"
                 sideOffset={tokenPixels('--s-3')}
                 collisionPadding={tokenPixels('--s-2')}
-                onKeyDownCapture={moveInGrid}
+                data-pointer={byPointer ? '' : undefined}
+                onPointerMove={() => {
+                    setByPointer(true);
+                }}
+                onKeyDownCapture={(event) => {
+                    setByPointer(false);
+                    moveInGrid(event);
+                }}
                 onFocus={focusChosen}
                 className="z-(--z-pop) w-menu rounded-2 border border-line bg-bg-raise p-2 text-ink shadow-pop"
             >
@@ -110,7 +129,7 @@ function TintMenu({ type, onChoose }: { type: IssueTypeSetting; onChoose: (color
                             key={tint}
                             value={tint}
                             data-color={tint}
-                            className="group/tint flex cursor-pointer flex-col items-center gap-2 rounded-1 py-2 outline-none data-highlighted:bg-bg-hover"
+                            className="group/tint flex cursor-pointer flex-col items-center gap-2 rounded-1 py-2 focus-visible:-outline-offset-(--ring) in-data-pointer:outline-none data-highlighted:bg-bg-hover"
                         >
                             <i aria-hidden="true" className="tint-swatch size-5 rounded-2 bg-ty-bar" />
                             <span className="text-xs text-ink-2 group-data-[state=checked]/tint:font-semibold group-data-[state=checked]/tint:text-ink">

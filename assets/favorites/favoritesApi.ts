@@ -45,7 +45,7 @@ export function httpFavoritesApi(
             method,
             target,
             { 200: saved, 201: saved, 404: stale, 409: stale, 422: refused },
-            { body },
+            { body, keepalive: true },
         );
 
     const one = (id: string) => `${BASE}/${encodeURIComponent(id)}`;

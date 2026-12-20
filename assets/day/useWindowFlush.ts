@@ -70,15 +70,16 @@ export function useWindowFlush(
 ): void {
     const saveObjective = (): Promise<boolean> => objective.flushRef.current?.save() ?? Promise.resolve(true);
     /** L'objectif et le formulaire d'un favori : ce qui s'enregistre à côté de la fenêtre de ticket. */
-    const flushBesideGrid = async (): Promise<boolean> => (await saveObjective()) && (await favorites.leave());
+    const flushBesideGrid = async (leavingPage = false): Promise<boolean> =>
+        (await saveObjective()) && (await favorites.leave(leavingPage));
     const flushAll = async (leavingPage = false): Promise<boolean> =>
-        (await editing.flushWindow(leavingPage)) && (await flushBesideGrid());
+        (await editing.flushWindow(leavingPage)) && (await flushBesideGrid(leavingPage));
     const besideGridOpen = objective.open || favorites.form !== null;
 
     useLayoutEffect(() => {
         flushRef.current = () => flushAll();
         heldRef.current = sending;
-        beforeTicketWindowRef.current = besideGridOpen ? flushBesideGrid : null;
+        beforeTicketWindowRef.current = besideGridOpen ? () => flushBesideGrid() : null;
         beforeFavoriteFormRef.current =
             editing.window === null && !objective.open
                 ? null
@@ -86,7 +87,7 @@ export function useWindowFlush(
     });
 
     const onBeforeUnload = useEffectEvent((event: BeforeUnloadEvent) => {
-        if (!editing.unsavedWindow() && objective.flushRef.current?.unsaved() !== true) {
+        if (!editing.unsavedWindow() && objective.flushRef.current?.unsaved() !== true && !favorites.unsaved()) {
             return;
         }
         event.preventDefault();

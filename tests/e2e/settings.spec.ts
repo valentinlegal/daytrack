@@ -237,6 +237,7 @@ test.describe('les réglages de la journée', () => {
         ).toBeVisible();
         await expect(objective(page)).toHaveValue('8h00');
         expect(settingsServer.settings.objectives[0]).toBe(480);
+        expect(settingsServer.received, 'Une frappe n’enregistre qu’une fois.').toHaveLength(1);
     });
 
     test('allument et éteignent chaque jour d’un clic, les sept compris', async ({ page, settingsServer }) => {
@@ -356,9 +357,11 @@ test.describe('les teintes des types', () => {
             .poll(() => settingsServer.received)
             .toEqual([`PUT /api/settings/issue-types/${SUPPORT} {"color":"magenta"}`]);
 
-        // Au clavier : les flèches vont dans les deux sens de la grille, Entrée choisit.
+        // Au clavier : la teinte qui a le curseur porte l'anneau, les flèches vont dans les
+        // deux sens de la grille, Entrée choisit.
         await page.keyboard.press('Enter');
         await expect(menu.getByRole('menuitemradio', { name: 'Magenta' })).toBeFocused();
+        await expect(menu.getByRole('menuitemradio', { name: 'Magenta' })).toHaveCSS('outline-style', 'solid');
         await page.keyboard.press('ArrowUp');
         await expect(menu.getByRole('menuitemradio', { name: 'Sarcelle' })).toBeFocused();
         await page.keyboard.press('ArrowRight');
@@ -377,17 +380,22 @@ test.describe('les teintes des types', () => {
         await expect.poll(() => settingsServer.settings.issueTypes[4]?.color).toBe('rose');
     });
 
-    test('n’allument que celle sous la souris, aucune entre deux teintes ni dans la marge', async ({ page }) => {
-        // Given : la grille de Story, ouverte à la souris sur sa teinte, Vert.
+    test('n’allument que celle sous la souris, sans anneau, aucune entre deux teintes ni dans la marge', async ({
+        page,
+    }) => {
+        // Given : la grille de Story, ouverte à la souris sur sa teinte, Vert, sans anneau.
         await openSettings(page);
         await page.getByRole('button', { name: 'Teinte de Story, vert' }).click();
         const menu = page.getByRole('menu', { name: 'Teinte de Story' });
         const lit = menu.locator('[data-highlighted]');
         await expect(lit).toHaveAccessibleName('Vert');
+        await expect(lit).toHaveCSS('outline-style', 'none');
 
-        // When : la souris passe de Sarcelle au milieu de la grille, entre Sarcelle et Cyan.
+        // When : la souris passe sur Sarcelle, qui s'allume sans anneau, puis au milieu de
+        // la grille, entre Sarcelle et Cyan.
         await menu.getByRole('menuitemradio', { name: 'Sarcelle' }).hover();
         await expect(lit).toHaveAccessibleName('Sarcelle');
+        await expect(lit).toHaveCSS('outline-style', 'none');
         await menu.hover();
 
         // Then : aucune teinte ne s'allume, pas plus dans la marge du menu en quittant Cyan.
@@ -396,6 +404,29 @@ test.describe('les teintes des types', () => {
         await expect(lit).toHaveAccessibleName('Cyan');
         await menu.hover({ position: { x: 4, y: 4 } });
         await expect(lit).toHaveCount(0);
+    });
+
+    test('prennent l’anneau dès qu’on passe au clavier, et le perdent dès que la souris bouge', async ({ page }) => {
+        // Given : la grille de Bug, ouverte à la souris sur sa teinte, Rouge.
+        await openSettings(page);
+        await page.getByRole('button', { name: 'Teinte de Bug, rouge' }).click();
+        const menu = page.getByRole('menu', { name: 'Teinte de Bug' });
+        const lit = menu.locator('[data-highlighted]');
+        await expect(lit).toHaveAccessibleName('Rouge');
+
+        // When : une flèche.
+        await page.keyboard.press('ArrowRight');
+
+        // Then : Orange a le curseur et l'anneau.
+        await expect(lit).toHaveAccessibleName('Orange');
+        await expect(lit).toHaveCSS('outline-style', 'solid');
+
+        // When : la souris passe sur Cyan.
+        await menu.getByRole('menuitemradio', { name: 'Cyan' }).hover();
+
+        // Then : Cyan a le curseur, sans anneau.
+        await expect(lit).toHaveAccessibleName('Cyan');
+        await expect(lit).toHaveCSS('outline-style', 'none');
     });
 
     test('se ferment par Échap sans quitter la page', async ({ page }) => {
@@ -617,6 +648,46 @@ test.describe('la page Réglages', () => {
         await expect(github).toHaveAttribute('href', 'https://github.com/valentinlegal/daytrack');
         await expect(github).toHaveAttribute('target', '_blank');
         await expect(github).toHaveAttribute('rel', 'noopener');
+    });
+
+    test.describe('le message du serveur MCP', () => {
+        const MESSAGE =
+            'Ajoutez un serveur MCP nommé «\u{a0}daytrack\u{a0}», pour tous mes projets. Il se lance avec\u{a0}: docker exec -i daytrack php bin/console mcp:server daytrack';
+
+        test.describe('que le navigateur copie', () => {
+            test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+            test('se copie tel qu’il s’affiche, et le README est à un clic', async ({ page }) => {
+                await openSettings(page);
+                const section = page.getByRole('region', { name: 'Serveur MCP' });
+
+                await section.getByRole('button', { name: 'Copier le message' }).click();
+
+                await expect(section.getByRole('button', { name: 'Message copié' })).toBeVisible();
+                await expect(section.getByRole('status')).toHaveText('Message copié');
+                expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(MESSAGE);
+                await expect(section.getByText(MESSAGE)).toBeVisible();
+                await expect(section.getByRole('button', { name: 'Copier le message' })).toBeVisible();
+                const readme = section.getByRole('link', { name: 'le README, dans un nouvel onglet' });
+                await expect(readme).toHaveAttribute(
+                    'href',
+                    'https://github.com/valentinlegal/daytrack#aller-plus-loin',
+                );
+            });
+        });
+
+        test('reste à sélectionner quand le navigateur refuse de le copier', async ({ page }) => {
+            await page.addInitScript(() => {
+                navigator.clipboard.writeText = () => Promise.reject(new Error('Refusé'));
+            });
+            await openSettings(page);
+
+            await page.getByRole('button', { name: 'Copier le message' }).click();
+
+            await expect(page.getByText('Copie impossible : sélectionnez le message à la main.')).toBeVisible();
+            await page.getByText('Ajoutez un serveur MCP').click();
+            expect(await page.evaluate(() => getSelection()?.toString())).toBe(MESSAGE);
+        });
     });
 
     test.describe('ouverte pendant qu’un geste de la journée s’enregistre', () => {

@@ -2,7 +2,6 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { addDays, isoWeekday } from '../../../assets/day/calendar';
-import type { QuarterChanges } from '../../../assets/grid/changes';
 import { Grid, sameContent, unlinked, work } from '../../../assets/grid/grid';
 import * as Quarter from '../../../assets/grid/quarter';
 import {
@@ -30,7 +29,8 @@ import {
 } from '../../../assets/grid/recurrence';
 import { bruteClash } from './clashOracle';
 import {
-    contentOf,
+    type Change,
+    changesOf,
     gridOf,
     linkedCellArbitrary,
     linkedGridArbitrary,
@@ -84,9 +84,6 @@ interface MonthDayCase {
     readonly day: string | null;
 }
 
-/** Une plage d'un geste ; début et fin seuls l'effacent. */
-type Change = Range | readonly [string, string];
-
 interface DetachCase {
     readonly slots: readonly Range[];
     readonly changes: readonly Change[];
@@ -94,16 +91,6 @@ interface DetachCase {
 }
 
 const WEEK = [1, 2, 3, 4, 5];
-
-function changesOf(ranges: readonly Change[]): QuarterChanges {
-    return new Map(
-        ranges.flatMap((range) =>
-            Quarter.between(minutes(range[0]), minutes(range[1])).map(
-                (quarter) => [quarter, range.length === 2 ? null : contentOf(range)] as const,
-            ),
-        ),
-    );
-}
 
 function schedule(rhythm: Rhythm, firstDay: string, until: string | null = null): Schedule {
     return { rhythm, firstDay, until };

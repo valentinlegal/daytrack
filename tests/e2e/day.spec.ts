@@ -629,6 +629,36 @@ test.describe('les blocs', () => {
         await expectCentered(title, ['11:00']);
         await expectCentered(titled, ['11:15', '11:30']);
     });
+
+    test('le pointeur reste une flèche sur le texte d’un bloc, d’une pause et de la colonne des heures', async ({
+        page,
+        request,
+    }) => {
+        // Given : un bloc qui a son titre et son commentaire, et une pause.
+        const date = day(171);
+        await writeDay(request, date, [
+            { start: '09:00', end: '09:45', ticket: 'SHOP-482', comment: 'Revue des filtres' },
+            { start: '10:00', end: '10:30' },
+        ]);
+
+        // When : la journée s'affiche.
+        await page.goto(`/${date}`);
+
+        // Then : le pointeur y reste une flèche, pas la barre en I.
+        const block = blocks(page).filter({ hasText: 'SHOP-482' });
+        const pause = blocks(page).filter({ hasText: 'Pause' });
+        for (const text of [
+            block.getByText('SHOP-482', { exact: true }),
+            block.getByText('Export CSV des commandes filtrées par période et par statut', { exact: true }),
+            block.getByText('Revue des filtres', { exact: true }),
+            // Le lecteur d'écran lit « , » avant la durée du bloc.
+            block.getByText('0h45'),
+            pause.getByText('0h30', { exact: true }),
+            page.getByText('09:00', { exact: true }),
+        ]) {
+            await expect(text).toHaveCSS('cursor', 'default');
+        }
+    });
 });
 
 test.describe('la journée vide', () => {

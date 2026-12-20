@@ -18,18 +18,19 @@ import { RadioGroup } from '../components/RadioGroup';
 import { TextArea } from '../components/TextArea';
 import { tokenPixels } from '../components/tokenPixels';
 import { Tooltip } from '../components/Tooltip';
-import { draftOf, quartersOf, typedComment } from '../grid/entry';
+import { quartersOf, typedComment } from '../grid/entry';
 import type { Recurrence } from '../grid/recurrence';
 import { describedTicket, type TicketInfo, tintOf } from '../jira/ticketInfo';
 import { useTickets } from '../jira/TicketsContext';
 import type { Lookup, TicketCheck } from '../jira/useTicketLookup';
+import { saveOnEnter } from '../useSaveShortcut';
 import { dayLabel } from './calendar';
 import { rangeLabel, windowSubtitle } from './messages';
 import { type RecurrenceDraft, recurrenceStart, saveBlocked, type SeenDay, untilMinimum } from './recurrenceDraft';
 import { recurrencePlan } from './recurrencePlan';
 import { RecurrenceSection } from './RecurrenceSection';
 import { rewrite } from './rewrite';
-import { saveOnEnter, TicketField, useTicketField } from './TicketField';
+import { TicketField, useTicketField } from './TicketField';
 import type { ScopeChoice, TicketWindow as TicketWindowState, WindowQuestion } from './ticketWindowState';
 import type { PlacedWindow } from './useWindowPlacement';
 
@@ -61,6 +62,7 @@ export function TicketWindow({
     recurrence,
     initialRecurrence,
     linked,
+    keptTicket,
     ongoing,
     settledAhead,
     note,
@@ -88,6 +90,8 @@ export function TicketWindow({
     initialRecurrence: RecurrenceDraft | null;
     /** La récurrence du bloc, s'il revient (linkedRecurrence). */
     linked: Recurrence | null;
+    /** Le ticket que les quarts d'heure visés portent déjà (keptTicket). */
+    keptTicket: string;
     /** Les récurrences que la journée a lues : un créneau déjà pris se dit avant d'enregistrer. */
     ongoing: ReadonlyMap<string, Recurrence>;
     /** Les jours à venir déjà envoyés, que les prochaines fois d'une récurrence n'annoncent pas. */
@@ -145,12 +149,9 @@ export function TicketWindow({
     const noteId = useId();
     const previewId = useId();
     // Ce que Jira dit du ticket tapé ; « Enregistrer » pendant la recherche l'attend. Un bloc
-    // qui garde son ticket ne l'attend pas (useTicketField).
-    const field = useTicketField(
-        shown?.draft.ticket ?? '',
-        shown === null ? '' : draftOf(shown.target).ticket,
-        checkRef,
-    );
+    // qui garde son ticket ne l'attend pas, et s'enregistre même s'il ne le connaît plus
+    // (useTicketField).
+    const field = useTicketField(shown?.draft.ticket ?? '', keptTicket, checkRef);
     const { lookup, check } = field;
     const unknownTicket = check.refused;
     const tickets = useTickets();
@@ -304,7 +305,7 @@ export function TicketWindow({
           : pause
             ? 'Modifier la pause'
             : 'Modifier le ticket';
-    // Un ticket que Jira ne connaît pas ne s'enregistre pas : le refus est sous le champ,
+    // Un ticket tapé que Jira ne connaît pas ne s'enregistre pas : le refus est sous le champ,
     // et un clic à côté garde la fenêtre ouverte.
     // Une récurrence sans jour, ou sur un créneau qu'une autre prend déjà, une pause sans
     // ticket qui ne change rien ou à laquelle on tape un commentaire, de même : Entrée ne fait

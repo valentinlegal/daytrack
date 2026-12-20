@@ -124,8 +124,10 @@ export function DayGrid({
             ref={scrollerRef}
             role="region"
             aria-label="Grille de la journée"
-            // Elle se parcourt au clavier par sa liste de créneaux, qui prend le focus.
-            className="relative min-h-0 flex-1 overflow-auto"
+            // Elle se parcourt au clavier par sa liste de créneaux, qui prend le focus. Elle se manipule
+            // comme un tableur, pas comme un texte : le pointeur y reste une flèche, même sur le texte,
+            // sauf sur ce qui a le sien.
+            className="relative min-h-0 flex-1 cursor-default overflow-auto"
             aria-busy={loading}
         >
             <div className="flex py-3">

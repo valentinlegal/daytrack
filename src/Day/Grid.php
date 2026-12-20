@@ -116,6 +116,26 @@ final readonly class Grid
         return [] === $this->quarters;
     }
 
+    /**
+     * Les trous : ce qui reste libre entre le premier quart d'heure saisi et le dernier,
+     * pauses comprises. Avant et après, rien ne manque : c'est le reste qui le dit.
+     *
+     * @return list<array{int, int}> chaque trou, de son début à sa fin
+     */
+    public function gaps(): array
+    {
+        $gaps = [];
+        $end = null;
+        foreach ($this->blocks() as $block) {
+            if (null !== $end && $end < $block->start) {
+                $gaps[] = [$end, $block->start];
+            }
+            $end = $block->end;
+        }
+
+        return $gaps;
+    }
+
     /** Le temps travaillé, en minutes : les quarts d'heure saisis, pauses exclues. */
     public function workedMinutes(): int
     {

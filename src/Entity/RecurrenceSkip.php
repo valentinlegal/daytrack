@@ -18,7 +18,8 @@ use Symfony\Component\Uid\Uuid;
  * rétablir la détache de nouveau.
  *
  * Coupée au même rythme, une récurrence donne les siennes d'après la coupe à celle qui la suit,
- * telles quelles, et les garde : annuler la coupe les retrouve.
+ * telles quelles, et les garde. Annuler la coupe lui donne en plus celles sautées depuis, et
+ * rétablir les rend à l'autre (SkipCarrier).
  */
 #[ORM\Entity(repositoryClass: RecurrenceSkipRepository::class)]
 #[ORM\UniqueConstraint(name: 'recurrence_skip_day', columns: ['recurrence_id', 'date'])]

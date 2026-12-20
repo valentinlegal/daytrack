@@ -6,12 +6,14 @@ import { LogoLink } from '../components/LogoLink';
 import { MESSAGE_DURATION, Toast, type ToastMessage } from '../components/Toast';
 import type { CheckResult, JiraApi, JiraConnection } from '../jira/jiraApi';
 import { type JiraOutcome, type JiraPending, JiraSection } from '../jira/JiraSection';
+import { useReturns } from '../useReturns';
 import { ALL_SAVED, useSaveShortcut } from '../useSaveShortcut';
 import { useStore } from '../useStore';
 import { REPOSITORY } from '../version/versionApi';
 import { AppearanceSection } from './AppearanceSection';
 import { DaySection, type ObjectiveField } from './DaySection';
 import type { SettingsApi } from './settingsApi';
+import { McpServerSection } from './McpServerSection';
 import { objectiveUnsaved, SettingsEditor } from './settingsEditor';
 import { TypesSection } from './TypesSection';
 
@@ -55,9 +57,11 @@ export function SettingsScreen({
 }) {
     const editor = useMemo(() => new SettingsEditor(settingsApi), [settingsApi]);
     const snapshot = useStore(editor);
+    // Relus au retour sur la page, comme la journée : le client MCP a pu les changer.
+    const returns = useReturns();
     useEffect(() => {
         void editor.load();
-    }, [editor]);
+    }, [editor, returns]);
     // La connexion enregistrée se lit avec les réglages : les sections ne paraissent
     // qu'une fois remplies, une carte qui se remplirait après coup ferait sauter la page.
     // La vérification du jeton, qui attend Jira, ne les retient pas.
@@ -246,6 +250,7 @@ export function SettingsScreen({
                         <DaySection editor={editor} snapshot={snapshot} pendingRef={pendingRef} />
                         <TypesSection editor={editor} snapshot={snapshot} />
                         <AppearanceSection />
+                        <McpServerSection />
                         <footer className="flex items-center gap-4 border-t border-line pt-5 text-sm text-ink-3">
                             <span>DayTrack {DAYTRACK_VERSION}</span>
                             <ExternalLink href={REPOSITORY} label="GitHub" muted />

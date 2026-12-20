@@ -9,12 +9,12 @@ use App\Day\Quarter;
 use App\Day\SlotContent;
 use App\Day\UserCalendar;
 use App\Recurrence\ClashGuard;
-use App\Recurrence\RecurrenceClash;
 use App\Recurrence\RecurrenceForecast;
 use App\Recurrence\RecurrencePoser;
 use App\Recurrence\RecurrenceRefused;
 use App\Recurrence\RecurrenceSpec;
 use App\Recurrence\Rhythm;
+use App\Recurrence\SkipCarrier;
 use App\Repository\DayRepository;
 use App\Repository\DaySendRepository;
 use App\Repository\RecurrenceRepository;
@@ -312,6 +312,7 @@ final class RecurrenceConflictTest extends WebTestCase
                 $container->get(DaySendRepository::class),
                 $container->get(ClashGuard::class),
                 $container->get(DayOpener::class),
+                $container->get(SkipCarrier::class),
             );
 
             try {
@@ -579,54 +580,6 @@ final class RecurrenceConflictTest extends WebTestCase
         self::assertSame(['14:00-15:00 OPS-7 « Rétrospective »'], self::blocks($this->day('2026-10-29')));
         self::assertSame(2, $this->recurrenceRows());
         $this->assertNoClash();
-    }
-
-    /**
-     * Chaque paire de récurrences de la base, telle qu'elle est : aucune ne croise l'autre
-     * après aujourd'hui.
-     */
-    private function assertNoClash(): void
-    {
-        $entityManager = static::getContainer()->get(EntityManagerInterface::class);
-        $entityManager->clear();
-        $today = static::getContainer()->get(UserCalendar::class)->today();
-        $repository = static::getContainer()->get(RecurrenceRepository::class);
-        $recurrences = $repository->findAll();
-        $clash = RecurrenceClash::after($today, $repository, static::getContainer()->get(DaySendRepository::class));
-        foreach ($recurrences as $one) {
-            foreach ($recurrences as $other) {
-                if ($one !== $other) {
-                    self::assertNull($clash->first($one, $other), $one->id.' croise '.$other->id);
-                }
-            }
-        }
-    }
-
-    /**
-     * Tout ce qu'une écriture laisserait : les journées et leurs versions, leurs créneaux, les
-     * récurrences et leurs fins, les fois détachées.
-     *
-     * @return array<string, mixed>
-     */
-    private function written(): array
-    {
-        $connection = $this->connection();
-
-        return [
-            'days' => $connection->fetchAllAssociative('SELECT date, version, objective FROM day ORDER BY date'),
-            'slots' => $connection->fetchAllAssociative('SELECT day.date, slot.start, slot.kind, slot.ticket, slot.comment, HEX(slot.recurrence_id) AS recurrence FROM slot JOIN day ON day.id = slot.day_id ORDER BY day.date, slot.start'),
-            'recurrences' => $connection->fetchAllAssociative('SELECT HEX(id) AS id, first_day, until, posed_through FROM recurrence ORDER BY id'),
-            'skips' => $this->skips(),
-        ];
-    }
-
-    /**
-     * @return list<array{field: string, message: string}>
-     */
-    private static function taken(string $name): array
-    {
-        // Les guillemets tiennent à leur mot, par des espaces insécables.
-        return [['field' => 'recurrence.rhythm', 'message' => "Ce créneau est déjà pris par la récurrence «\u{a0}{$name}\u{a0}»."]];
     }
 
     /**

@@ -28,6 +28,8 @@ describe("l'API des favoris", () => {
         for (const { init } of sent) {
             expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' });
         }
+        // Partis au moment où l'on quitte la page, un ajout et un nom arrivent quand même.
+        expect(sent.slice(0, 2).map(({ init }) => init?.keepalive)).toEqual([true, true]);
     });
 
     it('rend la liste écrite, ou celle à jour quand un autre onglet l’a changée', async () => {

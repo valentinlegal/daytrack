@@ -98,16 +98,7 @@ final readonly class TicketBook
      */
     public function verify(array $keys, bool $describedOnly = false): array
     {
-        $keys = array_values(array_unique($keys));
-        $known = array_keys(array_filter(
-            $this->tickets->byKeys($keys),
-            static fn (Ticket $ticket): bool => !$describedOnly || null !== $ticket->title,
-        ));
-        $inUse = $this->tickets->inUse($keys);
-        $unknown = array_values(array_filter(
-            $keys,
-            static fn (string $key): bool => !\in_array($key, $known, true) && !\in_array($key, $inUse, true),
-        ));
+        $unknown = $this->unknown($keys, $describedOnly);
 
         if ([] === $unknown) {
             return [];
@@ -122,6 +113,29 @@ final readonly class TicketBook
         $this->store($answers, pending: true, askedOf: $askedOf);
 
         return array_keys(array_filter($answers, static fn (JiraIssue|JiraFailure $answer): bool => JiraFailure::NotFound === $answer));
+    }
+
+    /**
+     * Ceux de ces tickets que verify() demandera à Jira : ni connus de DayTrack, ni portés par
+     * une saisie ou un favori.
+     *
+     * @param list<string> $keys
+     *
+     * @return list<string>
+     */
+    public function unknown(array $keys, bool $describedOnly = false): array
+    {
+        $keys = array_values(array_unique($keys));
+        $known = array_keys(array_filter(
+            $this->tickets->byKeys($keys),
+            static fn (Ticket $ticket): bool => !$describedOnly || null !== $ticket->title,
+        ));
+        $inUse = $this->tickets->inUse($keys);
+
+        return array_values(array_filter(
+            $keys,
+            static fn (string $key): bool => !\in_array($key, $known, true) && !\in_array($key, $inUse, true),
+        ));
     }
 
     /**

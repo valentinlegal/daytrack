@@ -50,6 +50,11 @@ export class SettingsEditor {
     /** Ce qui attend de partir, par réglage, dans l'ordre où on l'a changé. */
     private readonly pending = new Map<string, Change>();
     private sending: Change | null = null;
+    /** Les réponses reçues aux écritures : une lecture partie avant l'une d'elles est dépassée. */
+    private answered = 0;
+    /** Les lectures parties, et la dernière appliquée : une plus ancienne ne revient pas sur elle. */
+    private reads = 0;
+    private applied = 0;
     private waiting: (() => void)[] = [];
     private snapshot: EditorSnapshot = { settings: null, unread: false, errors: {} };
 
@@ -69,9 +74,23 @@ export class SettingsEditor {
         };
     }
 
+    /**
+     * Lit les réglages, à l'ouverture et à chaque retour sur la page : un autre onglet, ou un
+     * client MCP, a pu les changer. Une écriture revenue pendant la lecture, ou une lecture
+     * partie après elle et déjà revenue, rend des réglages plus récents : elle ne les défait pas. Une écriture
+     * encore en route passe par-dessus, puis sa réponse la remplace.
+     */
     async load(): Promise<void> {
+        const answered = this.answered;
+        this.reads += 1;
+        const read = this.reads;
         try {
-            this.server = await this.api.read();
+            const settings = await this.api.read();
+            if (answered !== this.answered || read < this.applied) {
+                return;
+            }
+            this.applied = read;
+            this.server = settings;
             this.unread = false;
         } catch {
             this.unread = this.server === null;
@@ -150,6 +169,7 @@ export class SettingsEditor {
                 this.refuse(change, UNSAVED);
             }
             this.sending = null;
+            this.answered += 1;
             this.publish();
         }
         const waiting = this.waiting;

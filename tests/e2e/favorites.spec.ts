@@ -1,4 +1,4 @@
-import type { APIRequestContext, Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Dialog, Locator, Page } from '@playwright/test';
 
 import { type Entry, SAME_ORIGIN, startTimeAt, weekdaysFrom, writeDay } from './day';
 import {
@@ -464,6 +464,103 @@ test.describe('renommer', () => {
         await field.press('Enter');
         await expect(card(page, 'ESSAI-1')).toHaveText('ESSAI-1');
         expect(await ours(request)).toEqual(['ESSAI-1']);
+    });
+});
+
+test.describe('quitter la page, le formulaire ouvert', () => {
+    // Jira tarde à répondre au champ : la page qui se ferme ne l'attend pas. Le serveur, lui,
+    // refuse SHOP-999.
+    test.use({
+        jira: { state: 'connected', lookupDelay: 2000 },
+        expectedErrors: [refusedWith(422)],
+    });
+
+    /** Deux pages, chacune ouverte par son adresse : Précédent quitte la seconde. */
+    async function openTwoPages(page: Page, first: number): Promise<void> {
+        await open(page, workday(first));
+        await page.goto(`/${workday(first + 1)}`);
+        await expect(page.getByRole('group', { name: 'Chiffres du jour' })).toBeVisible();
+    }
+
+    /**
+     * Quitte la page par Précédent, et rend la question du navigateur. L'écriture est partie
+     * avant elle : l'onglet fermé, rien ne partirait plus.
+     */
+    async function goBack(page: Page): Promise<Dialog> {
+        const [dialog] = await Promise.all([
+            page.waitForEvent('dialog'),
+            page.waitForRequest((sent) => sent.method() !== 'GET' && sent.url().includes('/api/favorites')),
+            page.evaluate(() => {
+                history.back();
+            }),
+        ]);
+        expect(dialog.type()).toBe('beforeunload');
+
+        return dialog;
+    }
+
+    test('un ajout s’enregistre et le navigateur demande s’il faut partir ; vide, il laisse partir', async ({
+        page,
+        request,
+    }) => {
+        await openTwoPages(page, 18);
+        const field = form(page).getByLabel('Nouveau favori');
+
+        // Rester : le favori s'est ajouté, comme sur un clic à côté.
+        await addButton(page).click();
+        await field.fill('ESSAI-1');
+        await (await goBack(page)).dismiss();
+        await expect(form(page)).toHaveCount(0);
+        await expect.poll(() => shownOurs(page)).toEqual(['ESSAI-1']);
+        expect(await ours(request)).toEqual(['ESSAI-1']);
+
+        // Refusé : le formulaire reste, avec ce qui a été tapé et son refus.
+        await addButton(page).click();
+        await field.fill('SHOP-999');
+        await (await goBack(page)).dismiss();
+        await expect(field).toHaveAccessibleDescription("Ticket introuvable dans Jira. Vérifiez l'identifiant.");
+        await expect(field).toHaveValue('SHOP-999');
+
+        // Partir : ce qui était tapé arrive quand même.
+        await field.fill('ESSAI-2');
+        await (await goBack(page)).accept();
+        await expect(page).toHaveURL(new RegExp(`/${workday(18)}$`));
+        await expect.poll(() => ours(request)).toEqual(['ESSAI-2', 'ESSAI-1']);
+
+        // Sans rien de tapé, la page se quitte sans rien demander.
+        await addButton(page).click();
+        await field.fill(' ');
+        await page.goForward();
+        await expect(page).toHaveURL(new RegExp(`/${workday(19)}$`));
+    });
+
+    test('un nom changé s’enregistre et le navigateur demande s’il faut partir ; inchangé, il laisse partir', async ({
+        page,
+        request,
+    }) => {
+        await addFavorites(request, 'ESSAI-1');
+        await openTwoPages(page, 26);
+        const rename = form(page, 'Renommer le favori ESSAI-1');
+
+        await card(page, 'ESSAI-1').dblclick();
+        await rename.getByLabel('Nom').fill('Point du matin');
+        await (await goBack(page)).dismiss();
+        await expect(rename).toHaveCount(0);
+        await expect(card(page, 'ESSAI-1')).toContainText('Point du matin');
+        expect(await ours(request)).toEqual(['ESSAI-1 « Point du matin »']);
+
+        // Un nom vidé change aussi : il rend le titre.
+        await card(page, 'ESSAI-1').dblclick();
+        await rename.getByLabel('Nom').fill('');
+        await (await goBack(page)).accept();
+        await expect(page).toHaveURL(new RegExp(`/${workday(26)}$`));
+        await expect.poll(() => ours(request)).toEqual(['ESSAI-1']);
+
+        // Inchangé, la page se quitte sans rien demander.
+        await card(page, 'ESSAI-1').dblclick();
+        await expect(rename).toBeVisible();
+        await page.goForward();
+        await expect(page).toHaveURL(new RegExp(`/${workday(27)}$`));
     });
 });
 

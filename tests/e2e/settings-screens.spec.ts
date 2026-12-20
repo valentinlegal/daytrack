@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 
+import { freezeTime } from './day';
 import { expect, expectAccessible, expectScreen, test, THEMES, viewportsOf } from './fixtures';
 import { serveSampleConnection } from './jira';
 import { pinFooter, SAMPLE_SETTINGS } from './settings';
@@ -8,13 +9,20 @@ import { pinFooter, SAMPLE_SETTINGS } from './settings';
  * Les écrans des réglages : la page entière — `reglages` —, la grille des teintes ouverte
  * sur « Support client » — `reglages-couleur` — et la page défilée, sa barre restée en
  * haut — `reglages-defile` —, la section Jira modifiée qu'on quitte —
- * `reglages-jira-modifiee` —, Ctrl/⌘+S sans rien à enregistrer — `reglages-enregistre` —, et
- * l'objectif du vendredi refusé, le refus sous la rangée — `reglages-objectif-refus`.
+ * `reglages-jira-modifiee` —, Ctrl/⌘+S sans rien à enregistrer — `reglages-enregistre` —,
+ * l'objectif du vendredi refusé, le refus sous la rangée — `reglages-objectif-refus` —, et le
+ * message du serveur MCP tout juste copié — `reglages-mcp-copie`.
  * Chacun a sa capture de référence à 1440 × 900 dans les deux thèmes, `reglages` aussi à
  * 1024 × 720, où sa barre se resserre, et son contrôle d'accessibilité. Le compte et les
  * réglages d'exemple sont servis à la page.
  */
-const SCREENS: { name: string; reach: (page: Page) => Promise<void>; reflows?: 1280 }[] = [
+const SCREENS: {
+    name: string;
+    reach: (page: Page) => Promise<void>;
+    reflows?: 1280;
+    /** L'heure s'arrête : « copié » ne part pas avant la capture. */
+    frozen?: boolean;
+}[] = [
     { name: 'reglages', reflows: 1280, reach: () => Promise.resolve() },
     {
         name: 'reglages-couleur',
@@ -60,6 +68,18 @@ const SCREENS: { name: string; reach: (page: Page) => Promise<void>; reflows?: 1
             await page.mouse.move(0, 0);
         },
     },
+    {
+        name: 'reglages-mcp-copie',
+        frozen: true,
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'Copier le message' }).click();
+            await expect(page.getByRole('button', { name: 'Message copié' })).toBeVisible();
+            await page.evaluate(() => {
+                window.scrollTo(0, document.documentElement.scrollHeight);
+            });
+            await page.mouse.move(0, 0);
+        },
+    },
 ];
 
 test.describe('reglages-type-long', () => {
@@ -101,6 +121,8 @@ test.describe('reglages-type-long', () => {
 });
 
 test.describe('les écrans des réglages', () => {
+    test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
     for (const screen of SCREENS) {
         test.describe(screen.name, () => {
             for (const [, viewport] of viewportsOf(screen.reflows)) {
@@ -110,6 +132,9 @@ test.describe('les écrans des réglages', () => {
                     }, testInfo) => {
                         await page.setViewportSize(viewport);
                         await page.emulateMedia({ colorScheme: scheme });
+                        if (screen.frozen === true) {
+                            await freezeTime(page, '2026-10-06', '15:20');
+                        }
                         await serveSampleConnection(page, { state: 'connected' });
                         await page.goto('/reglages');
                         await expect(page.getByText('Connecté à Jira en tant que Camille Martin.')).toBeVisible();
@@ -126,6 +151,10 @@ test.describe('les écrans des réglages', () => {
                         );
 
                         if (viewport.width === 1440) {
+                            // Le contrôle a besoin que l'heure tourne.
+                            if (screen.frozen === true) {
+                                await page.clock.resume();
+                            }
                             await expectAccessible(page);
                         }
                     });

@@ -23,11 +23,16 @@ final readonly class HabitualObjectives
     ) {
     }
 
-    public function set(int $isoDay, int $objective): void
+    /**
+     * @return array{followed: list<\DateTimeImmutable>, kept: list<\DateTimeImmutable>} les journées enregistrées
+     *                                                                                   qui l'ont suivi, et celles qui gardent le leur
+     */
+    public function set(int $isoDay, int $objective): array
     {
-        $this->transaction->run($this->settings, function () use ($isoDay, $objective): void {
+        return $this->transaction->run($this->settings, function () use ($isoDay, $objective): array {
             $this->settings->toChange()->setObjective($isoDay, $objective);
-            $this->days->followHabitual($isoDay, $objective, $this->calendar->today());
+
+            return $this->days->followHabitual($isoDay, $objective, $this->calendar->today());
         });
     }
 }

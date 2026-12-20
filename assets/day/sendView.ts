@@ -144,7 +144,9 @@ export interface SendRow {
 
 /**
  * Ce qui est arrivé à un ticket, d'après la relecture de Jira : il y est, il n'y est pas,
- * il n'y est qu'en partie, DayTrack n'a pas pu le relire, ou Jira ne le trouve plus.
+ * il n'y est qu'en partie, DayTrack n'a pas pu le relire, ou Jira ne le trouve plus. Le
+ * serveur le calcule aussi, pour le client MCP (src/Sending/TicketFate.php) : les cas de
+ * tests/cases/ticket-fates.json éprouvent les deux calculs.
  */
 export type TicketFate = 'sent' | 'absent' | 'partial' | 'unverified' | 'vanished';
 

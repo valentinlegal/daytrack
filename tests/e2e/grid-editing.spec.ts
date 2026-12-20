@@ -771,7 +771,10 @@ test.describe('la sélection, le menu et les raccourcis', () => {
         await expectGridMatchesBase(page, request, date);
     });
 
-    test('propose au menu ce qui sert, grise le reste, et s’ouvre au clavier', async ({ page, request }) => {
+    test('propose au menu ce qui sert, grise le reste, n’entoure le choix qu’au clavier, et s’ouvre au clavier', async ({
+        page,
+        request,
+    }) => {
         const date = day(25);
         await writeDay(request, date, MORNING);
         await openDay(page, date);
@@ -806,6 +809,22 @@ test.describe('la sélection, le menu et les raccourcis', () => {
                 ? expect(item).not.toHaveAttribute('aria-disabled', 'true')
                 : expect(item).toHaveAttribute('aria-disabled', 'true'));
         }
+
+        // Ouvert à la souris, le choix survolé n'a pas d'anneau, pas même Ctrl enfoncé au
+        // début d'un raccourci. Une flèche le fait paraître, un mouvement de la souris l'efface.
+        const newTicket = menu.getByRole('menuitem', { name: 'Nouveau ticket…' });
+        await newTicket.hover();
+        await expect(newTicket).toBeFocused();
+        await expect(newTicket).toHaveCSS('outline-style', 'none');
+        await page.keyboard.down('Control');
+        await expect(newTicket).toHaveCSS('outline-style', 'none');
+        await page.keyboard.up('Control');
+        const pause = menu.getByRole('menuitem', { name: 'Convertir en pause' });
+        await page.keyboard.press('ArrowDown');
+        await expect(pause).toBeFocused();
+        await expect(pause).toHaveCSS('outline-style', 'solid');
+        await pause.hover();
+        await expect(pause).toHaveCSS('outline-style', 'none');
         await page.keyboard.press('Escape');
         await expect(menu).toHaveCount(0);
 
@@ -822,6 +841,7 @@ test.describe('la sélection, le menu et les raccourcis', () => {
         await page.mouse.move(0, 0);
         await page.keyboard.press('Shift+F10');
         await expect(menu.getByRole('menuitem', { name: 'Nouveau ticket…' })).toBeFocused();
+        await expect(menu.getByRole('menuitem', { name: 'Nouveau ticket…' })).toHaveCSS('outline-style', 'solid');
         // Radix ne déplace le curseur du menu qu'après la flèche : une flèche tapée avant
         // repartirait du même choix. Chacune attend donc la précédente, comme une main.
         await page.keyboard.press('ArrowDown');

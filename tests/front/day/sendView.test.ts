@@ -18,10 +18,21 @@ import {
     SEND_UNANSWERED,
     sendSubtitle,
     STALE_SEND,
+    type TicketFate,
     ticketLine,
     VANISHED_LINE,
 } from '../../../assets/day/sendView';
-import { NOTHING_SENT, readSend, type SendStatus } from '../../../assets/grid/send';
+import { NOTHING_SENT, readSend, type SendStatus, type TicketFailure } from '../../../assets/grid/send';
+import { readCases } from '../grid/support';
+
+/** Un cas de tests/cases/ticket-fates.json, que le serveur rejoue aussi. */
+interface FateCase {
+    readonly name: string;
+    readonly failure: TicketFailure | null;
+    readonly inJira: number | null;
+    readonly vanished: boolean;
+    readonly fate: TicketFate;
+}
 
 const SENT_AT = { date: '2026-10-06', time: '18:02' };
 
@@ -342,14 +353,12 @@ describe('les fenêtres du bouton Jira', () => {
         expect(resultTitle(status({ state: 'partial' }))).toBe('Envoi partiel');
     });
 
-    it('range un ticket selon ce que Jira en sait', () => {
-        expect(fateOf(null, undefined)).toBe('sent');
-        expect(fateOf('unverified', undefined)).toBe('unverified');
-        expect(fateOf('unanswered', undefined)).toBe('unverified');
-        expect(fateOf('closed', undefined)).toBe('absent');
-        expect(fateOf('mismatch', 0)).toBe('absent');
-        expect(fateOf('closed', 105)).toBe('partial');
-    });
+    it.each(readCases('ticket-fates.json') as FateCase[])(
+        'range un ticket selon ce que Jira en sait, comme le serveur : $name',
+        ({ failure, inJira, vanished, fate }) => {
+            expect(fateOf(failure, inJira ?? undefined, vanished)).toBe(fate);
+        },
+    );
 
     it('ne marque le récapitulatif que si les tickets n’ont pas tous eu le même sort', () => {
         const partial = status({

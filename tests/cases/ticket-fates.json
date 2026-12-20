@@ -1,0 +1,14 @@
+{
+  "about": "Ce qui est arrivé à un ticket d'après la relecture de Jira : sa raison de ne pas être arrivé tel quel (`failure`, null s'il l'est), les minutes que Jira en a quand la relecture l'a dit (`inJira`, null sinon), et `vanished` quand Jira ne trouve plus un ticket retiré de la journée. Le serveur (tests/Sending/TicketFateTest.php) et le navigateur (tests/front/day/sendView.test.ts) rejouent ces mêmes cas : un écart entre eux ferait dire au client MCP autre chose que l'écran.",
+  "cases": [
+    { "name": "arrivé", "failure": null, "inJira": null, "vanished": false, "fate": "sent" },
+    { "name": "accepté, puis Jira muet", "failure": "unverified", "inJira": null, "vanished": false, "fate": "unverified" },
+    { "name": "écrit sans réponse", "failure": "unanswered", "inJira": null, "vanished": false, "fate": "unverified" },
+    { "name": "écrit sans réponse, des heures relues avant", "failure": "unanswered", "inJira": 60, "vanished": false, "fate": "unverified" },
+    { "name": "refusé, sans rien dans Jira", "failure": "closed", "inJira": null, "vanished": false, "fate": "absent" },
+    { "name": "accepté, puis perdu", "failure": "mismatch", "inJira": 0, "vanished": false, "fate": "absent" },
+    { "name": "refusé, des heures dans Jira", "failure": "closed", "inJira": 105, "vanished": false, "fate": "partial" },
+    { "name": "jeton refusé, des heures dans Jira", "failure": "token_refused", "inJira": 15, "vanished": false, "fate": "partial" },
+    { "name": "retiré, que Jira ne trouve plus", "failure": null, "inJira": null, "vanished": true, "fate": "vanished" }
+  ]
+}

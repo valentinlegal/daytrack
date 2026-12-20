@@ -149,6 +149,12 @@ final class DayRandomTest extends WebTestCase
     /** @var list<string> les fois détachées d'autres jours que celui qu'on joue, telles que la base les garde */
     private array $otherSkips = [];
 
+    /** @var array<string, string> celle dont vient d'abord chaque récurrence coupée, changée ou collée */
+    private array $family = [];
+
+    /** @var array<string, string> chaque autre jour dont une fois s'est effacée en dernier, et la première récurrence de sa série */
+    private array $erased = [];
+
     /** @var list<Step> chaque geste fait, et ce qui l'annule, comme la page les enverrait */
     private array $done = [];
 
@@ -422,6 +428,8 @@ final class DayRandomTest extends WebTestCase
         $this->recurrences = [];
         $this->skips = [];
         $this->otherSkips = [];
+        $this->family = [];
+        $this->erased = [];
         $this->done = [];
         $this->undone = [];
         $this->last = null;
@@ -584,6 +592,7 @@ final class DayRandomTest extends WebTestCase
         self::assertArrayNotHasKey($id, $this->recurrences);
         self::assertSame([['recurrence' => $id, 'before' => $this->dayBefore(), 'after' => $rule['until']]], $day['untils']);
         $this->recurrences[$id] = $this->following($candidate, $follows);
+        $this->family[$id] = $this->family[$follows ?? $id] ?? $follows ?? $id;
         if ($carries) {
             $this->carrySkips($follows, $id);
         }
@@ -608,6 +617,7 @@ final class DayRandomTest extends WebTestCase
      */
     private function onRecurringBlock(Randomizer $random, array $block): void
     {
+        $erased = $this->erased;
         match ($random->getInt(0, 5)) {
             0 => $this->changeRecurrence($random, $block),
             1 => $this->stopRecurrence($random, $block),
@@ -616,6 +626,8 @@ final class DayRandomTest extends WebTestCase
             4 => $this->cutAndPaste($random, $block),
             default => $this->stopOnce($random, $block),
         };
+        $this->assertMatchesModel();
+        $this->eraseAgain($erased);
     }
 
     /**
@@ -664,6 +676,9 @@ final class DayRandomTest extends WebTestCase
         $before = $this->snapshot();
         $planned = $this->planned();
         $occurrence = $this->occurrenceOf($id);
+        if (!$inPlace) {
+            $this->carryRewound([['recurrence' => $id, 'from' => $old['until'], 'to' => $this->dayBefore()]]);
+        }
 
         [$status, $day] = $this->putRecurrence($this->version, $changes, $rule, $id, $this->date);
 
@@ -684,6 +699,7 @@ final class DayRandomTest extends WebTestCase
             ], $day['untils']);
             $this->endOn($id, $this->dayBefore());
             $this->recurrences[$new] = $this->replacing(['content' => $content, 'start' => $old['start'], 'end' => $old['end'], 'rhythm' => $rhythm, 'until' => $until, 'firstDay' => $this->date, 'posed' => max($this->date, $this->today)], $id);
+            $this->family[$new] = $this->family[$id] ?? $id;
             if ($rhythm === $old['rhythm']) {
                 $this->carrySkips($id, $new);
             }
@@ -718,6 +734,88 @@ final class DayRandomTest extends WebTestCase
     }
 
     /**
+     * Une coupe ou un collage annulés, rétablis ou retirés : les fois sautées des autres jours
+     * passent à celle qui revient, la coupée ou la nouvelle. Une fois effacée entre-temps ne
+     * revient pas, une fois rendue entre-temps ne se perd pas. À un autre rythme, celles d'avant la
+     * coupe restent à l'ancienne. À jouer avant l'écriture : la base dit lesquelles la suivent.
+     *
+     * @param list<Rewind> $rewinds
+     */
+    private function carryRewound(array $rewinds): void
+    {
+        usort($rewinds, static fn (array $a, array $b): int => strcmp($a['recurrence'], $b['recurrence']));
+        $last = array_pop($rewinds);
+        $newer = $last['recurrence'] ?? '';
+        if (null === $last || !\in_array($this->withdrawn($newer), [$last['from'], $last['to']], true)) {
+            return;
+        }
+        $previous = array_pop($rewinds);
+        $older = $previous['recurrence'] ?? null;
+        if (null === $older) {
+            // Une collée : sa coupée, ou, retirée, celle qu'elle continuait elle-même.
+            $older = $this->recurrences[$newer]['follows'] ?? '';
+            while (isset($this->recurrences[$older]['follows']) && self::withdrawnRepeat($this->recurrences[$older])) {
+                $older = $this->recurrences[$older]['follows'];
+            }
+        }
+        if ('' === $older) {
+            return;
+        }
+        // Une collée finie, sa coupée a pu revenir depuis : encore là toutes les deux, rien ne passe.
+        $there = fn (?string $until): bool => null === $until || $until >= $this->recurrences[$newer]['firstDay'];
+        [$was, $is] = null === $previous ? [$this->recurrences[$older]['until'], $this->recurrences[$older]['until']] : [$previous['from'], $previous['to']];
+        if ($there($was) && $there($is)) {
+            return;
+        }
+        [$from, $to] = $last['to'] === $this->withdrawn($newer) ? [$newer, $older] : [$older, $newer];
+        $sameRhythm = $this->recurrences[$newer]['rhythm'] === $this->recurrences[$older]['rhythm'];
+        $later = [];
+        foreach ($this->connection()->fetchAllAssociative('SELECT recurrence_id, date FROM recurrence_skip WHERE id > ?', [Uuid::fromString($newer)->toBinary()]) as $row) {
+            self::assertIsString($row['recurrence_id']);
+            self::assertIsString($row['date']);
+            $later[] = Uuid::fromBinary($row['recurrence_id'])->toRfc4122().' '.$row['date'];
+        }
+        // Aucun 0h00 un autre jour que celui qu'on joue tant que l'historique se rejoue.
+        $after = max($this->date, $this->withdrawn($newer));
+        $days = fn (string $id): array => array_map(
+            static fn (string $skip): string => substr($skip, -10),
+            array_filter($this->otherSkips, static fn (string $skip): bool => str_starts_with($skip, $id.' ') && substr($skip, -10) > $after),
+        );
+        $isLater = static fn (string $id): \Closure => static fn (string $day): bool => \in_array($id.' '.$day, $later, true);
+        // Celle qui part tombait un jour si elle allait jusque-là ; la fin d'une coupée ne le dit pas.
+        $leaving = ['until' => $from === $newer ? $last['from'] : $previous['from'] ?? null] + $this->recurrences[$from];
+        $returned = array_filter(array_diff(array_filter($days($to), $isLater($to)), $days($from)), static fn (string $day): bool => self::fallsOn($leaving, $day));
+        $carried = $sameRhythm ? $days($from) : array_filter($days($from), $isLater($from));
+        $named = static fn (string $day): string => $to.' '.$day;
+        $this->otherSkips = array_values(array_unique([...array_diff($this->otherSkips, array_map($named, $returned)), ...array_map($named, $carried)]));
+        // Une collée remplacée le jour même rend aussi les siennes à sa coupée.
+        if (null !== $previous && $previous['to'] === $this->withdrawn($older)) {
+            $this->carryRewound([$previous]);
+        }
+    }
+
+    /**
+     * Les jours dont une fois s'est effacée en dernier, et qui n'en montrent toujours aucune de sa
+     * série. Jugé sur ce que l'API montre, sans rien savoir de la règle : annuler ou rétablir un
+     * geste d'un autre jour n'en ramène aucune.
+     *
+     * @return array<string, string>
+     */
+    private function stillErased(): array
+    {
+        return array_filter($this->erased, function (string $family, string $date): bool {
+            foreach (self::listAt($this->day($date), 'blocks') as $block) {
+                $id = self::at($block, 'recurrence');
+                if (\is_string($id) && $family === ($this->family[$id] ?? $id)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }, \ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
      * Allonger ou raccourcir un bloc qui revient, avec les suivantes : le même ticket et le même
      * commentaire collés juste au-dessus, au-dessous ou des deux côtés de sa plage, ou un de ses
      * bords effacé. Ses heures changent à partir de ce jour : elle se coupe comme pour un autre
@@ -746,6 +844,7 @@ final class DayRandomTest extends WebTestCase
         $before = $this->snapshot();
         $planned = $this->planned();
         $occurrence = $this->occurrenceOf($id);
+        $this->carryRewound([['recurrence' => $id, 'from' => $old['until'], 'to' => $this->dayBefore()]]);
 
         [$status, $day] = $this->putRecurrence($this->version, $changes, $rule, $id, $this->date);
 
@@ -758,6 +857,7 @@ final class DayRandomTest extends WebTestCase
         ], $day['untils']);
         $this->endOn($id, $this->dayBefore());
         $this->recurrences[$new] = $this->replacing($candidate, $id);
+        $this->family[$new] = $this->family[$id] ?? $id;
         $this->carrySkips($id, $new);
         $contents = [];
         foreach ($changes as $change) {
@@ -899,6 +999,7 @@ final class DayRandomTest extends WebTestCase
         $planned = $this->planned();
         $shown = $this->shown();
         $occurrence = $this->occurrenceOf($id);
+        $this->carryRewound([['recurrence' => $id, 'from' => $old['until'], 'to' => $this->dayBefore()]]);
 
         [$status, $day] = $this->putRecurrence($this->version, $changes, null, $id, $this->date);
 
@@ -933,6 +1034,7 @@ final class DayRandomTest extends WebTestCase
         $changes = array_map(static fn (array $run): array => self::clear(self::clock($run[0]), self::clock($run[1])), self::runs($occurrence));
         $before = $this->snapshot();
         $planned = $this->planned();
+        $this->carryRewound([['recurrence' => $id, 'from' => $old['until'], 'to' => $this->dayBefore()]]);
 
         [$status, $day] = $this->putRecurrence($this->version, $changes, null, $id, $this->date);
 
@@ -1111,30 +1213,32 @@ final class DayRandomTest extends WebTestCase
         $this->returned = [];
         $moved = $this->movedRefusal($gesture['recurrences']);
         if (null !== $moved) {
-            $writes = $this->writes();
-            $stored = $this->storedRecurrences();
+            $written = $this->written();
             [$status, $answer] = $this->send('PATCH', '/api/days/'.$this->date.'/slots', $body);
             self::assertSame(422, $status, json_encode([$gesture, $restores, $answer], \JSON_THROW_ON_ERROR));
             self::assertSame([['field' => 'recurrences', 'message' => $moved]], self::at($answer, 'violations'));
-            self::assertSame($writes, $this->writes(), 'Rien ne s\'écrit.');
-            self::assertSame($stored, $this->storedRecurrences(), 'Aucune fin ne change.');
+            self::assertSame($written, $this->written(), 'Rien ne s\'écrit.');
 
             return false;
         }
+        $skipped = $this->otherSkips;
+        $this->carryRewound($gesture['recurrences']);
         if ($this->rewindTakes($gesture['recurrences']) || $this->relinkTakes($gesture) || $this->detachTakes($gesture)) {
-            $writes = $this->writes();
-            $stored = $this->storedRecurrences();
+            $this->otherSkips = $skipped;
+            $written = $this->written();
             [$status, $answer] = $this->send('PATCH', '/api/days/'.$this->date.'/slots', $body);
             self::assertSame(409, $status, json_encode([$gesture, $restores, $answer], \JSON_THROW_ON_ERROR));
             self::assertSame('stale', self::at($answer, 'error'));
-            self::assertSame($writes, $this->writes(), 'Rien ne s\'écrit.');
-            self::assertSame($stored, $this->storedRecurrences(), 'Aucune fin ne change.');
+            self::assertSame($written, $this->written(), 'Rien ne s\'écrit.');
             self::assertSame($this->version, self::at($answer, 'day', 'version'));
 
             return false;
         }
         [$status, $day] = $this->send('PATCH', '/api/days/'.$this->date.'/slots', $body);
         self::assertSame(200, $status, json_encode([$gesture, $restores, $day], \JSON_THROW_ON_ERROR));
+        if ([] !== $gesture['recurrences']) {
+            self::assertSame($this->erased, $this->stillErased(), 'Une fois effacée un autre jour ne revient pas.');
+        }
 
         // Ce que le jour prévoyait avant le geste, que les fins rendues ne changent qu'ensuite.
         $planned = $this->planned();
@@ -1399,6 +1503,8 @@ final class DayRandomTest extends WebTestCase
         $after = $this->snapshot();
         $this->done[] = ['redo' => $this->leading($before, $after, $touched), 'undo' => $this->leading($after, $before, $touched), 'off' => $this->offAhead()];
         $this->undone = [];
+        // Une série changée de rythme montre de nouveau ses fois effacées.
+        $this->erased = $this->stillErased();
     }
 
     /**
@@ -2339,10 +2445,12 @@ final class DayRandomTest extends WebTestCase
         $id = self::stringAt($day, 'untils', 0, 'recurrence');
         self::assertArrayNotHasKey($id, $this->recurrences);
         $this->recurrences[$id] = $this->following($candidate, $follows);
+        $this->family[$id] = $this->family[$follows ?? $id] ?? $follows ?? $id;
         $this->elsewhere[$id] = $date;
         $carried = $carries ? $this->carrySkips($follows, $id, $date) : [];
         $this->syncOtherSkips();
         self::assertSame($carried, array_values(array_filter($this->otherSkips, static fn (string $skip): bool => str_starts_with($skip, $id.' '))), 'Collée, elle reprend les fois sautées de la coupée après ce jour, et elles seules.');
+        $this->erased = $this->stillErased();
 
         return true;
     }
@@ -2370,23 +2478,9 @@ final class DayRandomTest extends WebTestCase
             return;
         }
         $date = self::dateOf($falling[$random->getInt(0, \count($falling) - 1)]);
-        $shown = $this->day($date);
-        $changes = [];
-        foreach (self::listAt($shown, 'blocks') as $block) {
-            if ($id === self::at($block, 'recurrence')) {
-                $changes[] = self::clear(self::stringAt($block, 'start'), self::stringAt($block, 'end'));
-            }
-        }
-        if ([] === $changes) {
-            // Elle n'y montre rien : déjà effacée, ou cachée par une autre.
+        if (!$this->eraseOnce($id, $date)) {
             return;
         }
-
-        $this->write(self::intAt($shown, 'version'), $changes, $date);
-
-        $this->syncOtherSkips();
-        self::assertContains($id.' '.$date, $this->otherSkips, 'Effacée en entier, la fois est sautée.');
-        $this->assertMatchesModel();
         if (0 === $random->getInt(0, 1)) {
             $this->cutOnPlayedDay($random, $id);
 
@@ -2412,6 +2506,59 @@ final class DayRandomTest extends WebTestCase
         $this->syncOtherSkips();
         $this->assertMatchesModel();
         $this->cutOnPlayedDay($random, $id);
+    }
+
+    /**
+     * L'autre onglet efface, cette fois seulement, la fois que cette récurrence montre ce jour-là.
+     *
+     * @return bool elle y montrait un bloc : sinon, elle est déjà effacée, ou cachée par une autre
+     */
+    private function eraseOnce(string $id, string $date): bool
+    {
+        $shown = $this->day($date);
+        $changes = [];
+        foreach (self::listAt($shown, 'blocks') as $block) {
+            if ($id === self::at($block, 'recurrence')) {
+                $changes[] = self::clear(self::stringAt($block, 'start'), self::stringAt($block, 'end'));
+            }
+        }
+        if ([] === $changes) {
+            return false;
+        }
+
+        $this->write(self::intAt($shown, 'version'), $changes, $date);
+
+        $this->syncOtherSkips();
+        self::assertContains($id.' '.$date, $this->otherSkips, 'Effacée en entier, la fois est sautée.');
+        $this->erased[$date] = $this->family[$id] ?? $id;
+        $this->assertMatchesModel();
+
+        return true;
+    }
+
+    /**
+     * La page vient de changer une récurrence, et une fois effacée un autre jour s'y montre de
+     * nouveau, sous un autre rythme : un autre onglet l'efface encore, puis la page annule et
+     * rétablit son changement. Elle n'y revient pas ($erased).
+     *
+     * @param array<string, string> $erased les jours effacés avant le changement
+     */
+    private function eraseAgain(array $erased): void
+    {
+        $again = false;
+        foreach (array_keys(array_diff_key($erased, $this->erased)) as $date) {
+            foreach (array_map('strval', array_keys($this->recurrences)) as $id) {
+                $again = ($erased[$date] === ($this->family[$id] ?? $id) && $this->eraseOnce($id, $date)) || $again;
+            }
+        }
+        if ($again) {
+            $this->undo();
+            $this->assertMatchesModel();
+            if ([] !== $this->undone) {
+                $this->redo();
+                $this->assertMatchesModel();
+            }
+        }
     }
 
     /**
@@ -2589,15 +2736,13 @@ final class DayRandomTest extends WebTestCase
         $id = (string) $block[2][3];
         $old = $this->recurrences[$id] ?? self::fail('Une récurrence que le modèle ne connaît pas.');
         [$changes] = $this->resizing($random, $old);
-        $writes = $this->writes();
-        $stored = $this->storedRecurrences();
+        $written = $this->written();
 
         [$status, $answer] = $this->putRecurrence($this->version, $changes, $old['rhythm'] + ['until' => $old['until']], $id, $this->date);
 
         self::assertSame(422, $status, json_encode([$changes, $answer], \JSON_THROW_ON_ERROR));
         self::assertSame([['field' => 'changes', 'message' => 'Une récurrence couvre une seule plage, d\'un seul ticket.']], self::at($answer, 'violations'));
-        self::assertSame($writes, $this->writes(), 'Rien ne s\'écrit.');
-        self::assertSame($stored, $this->storedRecurrences(), 'Aucune fin ne change.');
+        self::assertSame($written, $this->written(), 'Rien ne s\'écrit.');
     }
 
     /**
@@ -2666,6 +2811,7 @@ final class DayRandomTest extends WebTestCase
             self::assertArrayNotHasKey($new, $this->recurrences);
             $untils[] = ['recurrence' => $new, 'before' => $this->today, 'after' => $until];
             $this->recurrences[$new] = $candidate;
+            $this->family[$new] = $this->family[$id] ?? $id;
         }
         self::assertSame($untils, $day['untils']);
         $quarters = self::between($start, $end);
@@ -2695,16 +2841,14 @@ final class DayRandomTest extends WebTestCase
         if (null === $clash) {
             return false;
         }
-        $writes = $this->writes();
-        $stored = $this->storedRecurrences();
+        $written = $this->written();
         [$method, $path, $body] = $request;
 
         [$status, $answer] = $this->send($method, '/api/days/'.$date.$path, $body + ['version' => $version]);
 
         self::assertSame(422, $status, json_encode([$body, $clash, $answer], \JSON_THROW_ON_ERROR));
         self::assertSame([['field' => 'recurrence.rhythm', 'message' => $this->takenBy($clash[0])]], self::at($answer, 'violations'), json_encode([$body, $clash], \JSON_THROW_ON_ERROR));
-        self::assertSame($writes, $this->writes(), 'Un créneau pris n\'écrit rien.');
-        self::assertSame($stored, $this->storedRecurrences(), 'Ni récurrence, ni fin.');
+        self::assertSame($written, $this->written(), 'Un créneau pris n\'écrit rien.');
 
         return true;
     }
@@ -2876,16 +3020,14 @@ final class DayRandomTest extends WebTestCase
      */
     private function refusedUnder(array $request, string $date, int $version, string $field, string $message): bool
     {
-        $writes = $this->writes();
-        $stored = $this->storedRecurrences();
+        $written = $this->written();
         [$method, $path, $body] = $request;
 
         [$status, $answer] = $this->send($method, '/api/days/'.$date.$path, $body + ['version' => $version]);
 
         self::assertSame(422, $status, json_encode([$body, $answer], \JSON_THROW_ON_ERROR));
         self::assertSame([['field' => $field, 'message' => $message]], self::at($answer, 'violations'));
-        self::assertSame($writes, $this->writes(), 'Rien ne s\'écrit.');
-        self::assertSame($stored, $this->storedRecurrences(), 'Ni récurrence, ni fin.');
+        self::assertSame($written, $this->written(), 'Rien ne s\'écrit.');
 
         return true;
     }
@@ -3158,16 +3300,6 @@ final class DayRandomTest extends WebTestCase
         [$kind, $ticket, $comment] = $this->recurrences[$id]['content'] ?? self::fail('Une récurrence que le modèle ne connaît pas.');
 
         return 'pause' === $kind ? 'Ce créneau est déjà pris par la pause.' : \sprintf("Ce créneau est déjà pris par la récurrence «\u{a0}%s\u{a0}».", $comment ?? $ticket);
-    }
-
-    /**
-     * Les récurrences de la base, leurs fins et leurs derniers jours traités.
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function storedRecurrences(): array
-    {
-        return $this->connection()->fetchAllAssociative('SELECT HEX(id) AS id, until, posed_through FROM recurrence ORDER BY id');
     }
 
     /**

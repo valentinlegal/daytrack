@@ -598,3 +598,34 @@ describe('DaySession, une réponse arrivée après un changement de jour', () =>
         },
     );
 });
+
+describe('DaySession, une fois effacée après un changement avec les suivantes, un autre jour', () => {
+    it('ne revient ni en annulant le changement ni en le rétablissant', async () => {
+        // Given le mardi changé avec les suivantes, puis la fois du mercredi effacée, elle seule.
+        const { server, ids } = tuesday();
+        const daily9: Range = ['09:00', '09:30', 'work', 'OPS-12', 'Daily', ids[0] ?? ''];
+        const today = open(server, TODAY);
+        await answer(today, ask(today.current().day, 'modify', NINE), 'following');
+        const wednesday = open(server, WEDNESDAY);
+        await answer(wednesday, ask(wednesday.current().day, 'trash', NINE), 'once');
+
+        // When on annule le changement du mardi.
+        await expect(today.undo()).resolves.toMatchObject({ kind: 'saved' });
+
+        // Then le mercredi reste vide, et le jeudi retrouve le Daily. Ctrl+Z du mercredi ne rend
+        // pas une fois de la récurrence retirée.
+        expect(rangesOf(today.current().day.grid)).toEqual([daily9]);
+        expect(rangesOf(server.read(WEDNESDAY).grid)).toEqual([]);
+        expect(rangesOf(server.read(THURSDAY).grid)).toEqual([daily9]);
+        await expect(wednesday.undo()).resolves.toEqual({ kind: 'conflict' });
+
+        // When on rétablit, la fois du jeudi effacée entre-temps.
+        const thursday = open(server, THURSDAY);
+        await answer(thursday, ask(thursday.current().day, 'trash', NINE), 'once');
+        await expect(today.redo()).resolves.toMatchObject({ kind: 'saved' });
+
+        // Then ni l'une ni l'autre ne revient.
+        expect(rangesOf(server.read(WEDNESDAY).grid)).toEqual([]);
+        expect(rangesOf(server.read(THURSDAY).grid)).toEqual([]);
+    });
+});

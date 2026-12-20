@@ -120,12 +120,7 @@ final readonly class DayView
             'recurrencesHeld' => $this->recurrencesHeld,
             'ongoing' => (object) array_map(fn (Recurrence $recurrence): array => RecurrenceView::of($recurrence, $this->skipped[$recurrence->id->toRfc4122()] ?? []), $this->ongoing),
             'settledAhead' => $this->settledAhead,
-            'figures' => [
-                'worked' => $this->figures->worked,
-                'remaining' => $this->figures->remaining,
-                'balance' => $this->figures->balance,
-                'projectedEnd' => null === $this->figures->projectedEnd ? null : Quarter::format($this->figures->projectedEnd),
-            ],
+            'figures' => $this->figures->toArray(),
             'send' => $this->send->toArray(),
             // Un objet même vide : le navigateur y cherche un ticket par son identifiant.
             'tickets' => (object) $this->tickets,

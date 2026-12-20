@@ -118,6 +118,19 @@ final class GridTest extends TestCase
         ], self::blocks(self::grid(['09:30' => $task, '09:00' => $task])));
     }
 
+    public function testLesTrousSontLesPlagesLibresEntreLePremierEtLeDernierBloc(): void
+    {
+        // Given : une journée qui commence à 09:00, avec une pause, et deux plages libres au milieu.
+        $task = SlotContent::work('SHOP-482', null);
+        $grid = self::grid(['09:00' => $task, '09:30' => $task, '09:45' => SlotContent::pause(), '10:00' => $task, '10:45' => $task, '11:00' => $task]);
+
+        // When
+        $gaps = array_map(static fn (array $gap): array => [Quarter::format($gap[0]), Quarter::format($gap[1])], $grid->gaps());
+
+        // Then : ni avant 09:00, ni après 11:15, ni la pause.
+        self::assertSame([['09:15', '09:30'], ['10:15', '10:45']], $gaps);
+    }
+
     public function testDesPausesVoisinesFormentUneSeulePause(): void
     {
         $grid = self::grid(['12:30' => SlotContent::pause(), '12:45' => SlotContent::pause(), '13:00' => SlotContent::work('OPS-7', null)]);

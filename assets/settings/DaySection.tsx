@@ -7,6 +7,7 @@ import { WEEK, weekdayLetter, weekdayTitle, weekdayWord } from '../day/calendar'
 import { duration } from '../day/format';
 import { objectiveRefusal } from '../day/messages';
 import { readObjective, stepObjective } from '../grid/objective';
+import { saveOnEnter } from '../useSaveShortcut';
 import { objectiveOf, type Settings } from './settingsApi';
 import { type EditorSnapshot, objectiveArea, type SettingsEditor } from './settingsEditor';
 import { RowLabel, SettingsCard, SettingsRow, SettingsSection, Unread } from './SettingsSection';
@@ -252,12 +253,7 @@ function WorkingDays({
                                 onBlur={() => {
                                     commit(field);
                                 }}
-                                onKeyDown={(event) => {
-                                    if (event.key === 'Enter' && !event.repeat) {
-                                        event.preventDefault();
-                                        commit(field);
-                                    }
-                                }}
+                                onKeyDown={saveOnEnter(() => commit(field), { shortcut: false })}
                             />
                         );
                     })}

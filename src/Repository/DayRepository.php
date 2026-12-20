@@ -74,26 +74,37 @@ final class DayRepository extends ServiceEntityRepository implements Lockable
      * Les journées de ce jour de la semaine, de $from en avant, prennent ce nouvel objectif
      * habituel, sauf celles dont l'objectif a été choisi pour elles. Leur version avance :
      * l'onglet qui les montre avec l'ancien reçoit le refus habituel à son prochain geste, et
-     * se relit. Sous le verrou.
+     * se relit. Sous le verrou. Rend, dans l'ordre, celles qui ont changé et celles qui gardent
+     * le leur.
+     *
+     * @return array{followed: list<\DateTimeImmutable>, kept: list<\DateTimeImmutable>}
      */
-    public function followHabitual(int $isoDay, int $objective, \DateTimeImmutable $from): void
+    public function followHabitual(int $isoDay, int $objective, \DateTimeImmutable $from): array
     {
         /** @var list<Day> $days */
         $days = $this->createQueryBuilder('day')
             ->where('day.date >= :from')
-            ->andWhere('day.objectiveChosen = false')
-            ->andWhere('day.objective <> :objective')
             ->setParameter('from', $from, Types::DATE_IMMUTABLE)
-            ->setParameter('objective', $objective)
+            ->orderBy('day.date')
             ->getQuery()
             ->getResult();
 
+        $followed = [];
+        $kept = [];
         foreach ($days as $day) {
-            if ((int) $day->date->format('N') === $isoDay) {
+            if ((int) $day->date->format('N') !== $isoDay) {
+                continue;
+            }
+            if ($day->objectiveChosen) {
+                $kept[] = $day->date;
+            } elseif ($day->objective !== $objective) {
                 $this->advance($day->date);
                 $day->objective = $objective;
+                $followed[] = $day->date;
             }
         }
+
+        return ['followed' => $followed, 'kept' => $kept];
     }
 
     /**

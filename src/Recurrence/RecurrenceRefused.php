@@ -5,6 +5,7 @@ namespace App\Recurrence;
 use App\Api\ApiError;
 use App\Api\Refusal;
 use App\Day\SlotKind;
+use App\Day\SpelledDay;
 use App\Entity\Recurrence;
 
 /**
@@ -14,17 +15,25 @@ use App\Entity\Recurrence;
  */
 final class RecurrenceRefused extends Refusal
 {
-    private const array DAYS = [1 => 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-    private const array MONTHS = [1 => 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-
-    private function __construct(string $field, string $message)
+    /**
+     * @param ?string $pageless ce qu'il dit sans page à recharger, quand l'écran l'empêche déjà
+     */
+    private function __construct(string $field, string $message, private readonly ?string $pageless = null)
     {
         parent::__construct(ApiError::Invalid, $field, $message);
     }
 
+    /** Ce qu'il dit à un client MCP, qui relit tout à chaque demande et n'a pas de page à recharger. */
+    public function pageless(): string
+    {
+        return $this->pageless ?? $this->getMessage();
+    }
+
     public static function notWorking(int $weekday): self
     {
-        return new self('recurrence.weekdays', \sprintf('Le %s n\'est plus travaillé. Rechargez la page.', self::DAYS[$weekday] ?? ''));
+        $day = SpelledDay::weekday($weekday);
+
+        return new self('recurrence.weekdays', \sprintf('Le %s n\'est plus travaillé. Rechargez la page.', $day), \sprintf('Le %s n\'est pas un jour travaillé.', $day));
     }
 
     /**
@@ -33,9 +42,7 @@ final class RecurrenceRefused extends Refusal
      */
     public static function endsBefore(\DateTimeImmutable $date, \DateTimeImmutable $today): self
     {
-        $year = $date->format('Y') === $today->format('Y') ? '' : ' '.$date->format('Y');
-
-        return new self('recurrence.until', \sprintf('Choisissez un jour à partir du %s%s.', self::day($date), $year));
+        return new self('recurrence.until', \sprintf('Choisissez un jour à partir du %s.', SpelledDay::of($date, $today)));
     }
 
     /**
@@ -54,7 +61,7 @@ final class RecurrenceRefused extends Refusal
      */
     public static function cutFirst(\DateTimeImmutable $cutOn): self
     {
-        return new self('recurrences', \sprintf('Rétablissez d\'abord la coupe du %s.', self::day($cutOn)));
+        return new self('recurrences', \sprintf('Rétablissez d\'abord la coupe du %s.', SpelledDay::of($cutOn)));
     }
 
     /**
@@ -64,7 +71,7 @@ final class RecurrenceRefused extends Refusal
      */
     public static function pasteFirst(\DateTimeImmutable $pastedOn, string $field = 'recurrences'): self
     {
-        return new self($field, \sprintf('Annulez d\'abord le collage du %s.', self::day($pastedOn)));
+        return new self($field, \sprintf('Annulez d\'abord le collage du %s.', SpelledDay::of($pastedOn)));
     }
 
     /**
@@ -73,7 +80,7 @@ final class RecurrenceRefused extends Refusal
      */
     public static function pastedElsewhere(\DateTimeImmutable $pastedOn): self
     {
-        return new self('follows', \sprintf('Cette récurrence a déjà été collée le %s. Rien n\'est collé.', self::day($pastedOn)));
+        return new self('follows', \sprintf('Cette récurrence a déjà été collée le %s. Rien n\'est collé.', SpelledDay::of($pastedOn)));
     }
 
     /**
@@ -93,19 +100,11 @@ final class RecurrenceRefused extends Refusal
     /** Un rythme mensuel que le jour du bloc ne permet pas : la fenêtre ne le propose jamais. */
     public static function notPermitted(): self
     {
-        return new self('recurrence.rhythm', 'Ce rythme ne tombe pas le jour du bloc. Rechargez la page.');
+        return new self('recurrence.rhythm', 'Ce rythme ne tombe pas le jour du bloc. Rechargez la page.', 'Ce rythme ne tombe pas le jour du bloc.');
     }
 
     public static function notOneRange(): self
     {
         return new self('changes', 'Une récurrence couvre une seule plage, d\'un seul ticket.');
-    }
-
-    /** « mardi 24 novembre », « mardi 1er décembre ». */
-    private static function day(\DateTimeImmutable $date): string
-    {
-        $day = (int) $date->format('j');
-
-        return \sprintf('%s %s %s', self::DAYS[(int) $date->format('N')], 1 === $day ? '1er' : (string) $day, self::MONTHS[(int) $date->format('n')]);
     }
 }

@@ -280,22 +280,18 @@ export function useTicketWindow({
 
     /**
      * Un autre geste quitte la fenêtre ouverte : elle s'enregistre, comme sur un clic à
-     * côté, et un ticket que Jira ne connaît pas la garde ouverte de la même façon. La
+     * côté, et un ticket tapé que Jira ne connaît pas la garde ouverte de la même façon. La
      * promesse dit si elle s'est fermée.
      */
     const leave = (leavingPage = false): Promise<boolean> => {
         if (ticketWindow === null) {
             return Promise.resolve(true);
         }
-        const check = windowCheckRef.current;
         const action = windowAction(ticketWindow);
         // La page se ferme : personne ne répondra à la question, c'est le choix d'avance.
         const chosen = leavingPage && action.kind === 'ask' ? action.once : action;
 
-        return write(
-            chosen,
-            checkOf(ticketWindow, chosen, leavingPage ? { refused: check.refused, known: () => undefined } : check),
-        );
+        return write(chosen, checkOf(ticketWindow, chosen, windowCheckRef.current), leavingPage);
     };
 
     /**
@@ -353,7 +349,7 @@ export function useTicketWindow({
      * et ce qui part est ce que la fenêtre montrait au geste. Sans lui — une pause, un
      * effacement —, il n'y a pas de ticket à vérifier.
      */
-    const write = (action: EntryAction, check: TicketCheck | null = null): Promise<boolean> => {
+    const write = (action: EntryAction, check: TicketCheck | null = null, leavingPage = false): Promise<boolean> => {
         const shown = ticketWindow;
         const from = session;
         if (shown === null) {
@@ -369,6 +365,7 @@ export function useTicketWindow({
 
         return save.run({
             check,
+            leavingPage,
             // Un geste fait avant que l'écran ait montré la réponse voit encore l'envoi : c'est
             // cette réponse qui vaut pour lui.
             sending: shown.sending,

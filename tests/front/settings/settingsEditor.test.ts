@@ -250,6 +250,65 @@ describe("l'éditeur des réglages", () => {
         expect(editor.current().errors).toEqual({ days: UNSAVED });
     });
 
+    it('se relit au retour sur la page, avec ce qu’un autre y a changé', async () => {
+        // Given : le client MCP éteint le lundi pendant que la page est ailleurs.
+        const { editor, server } = await loaded();
+        server.settings = { ...server.settings, workingDays: [2, 3, 4, 5] };
+
+        // When
+        await editor.load();
+
+        // Then
+        expect(editor.current().settings?.workingDays).toEqual([2, 3, 4, 5]);
+    });
+
+    it('ne défait pas une écriture revenue pendant qu’il se relisait', async () => {
+        // Given : la lecture du retour rendra les réglages d'avant le samedi.
+        const { editor, server } = await loaded();
+        const before = server.settings;
+        let answerRead: () => void = () => undefined;
+        server.read = () =>
+            new Promise((resolve) => {
+                answerRead = () => {
+                    resolve(before);
+                };
+            });
+
+        // When : le samedi part et revient avant elle.
+        const reading = editor.load();
+        editor.setWorkingDay(6, true);
+        await server.answer();
+        answerRead();
+        await reading;
+
+        // Then
+        expect(editor.current().settings?.workingDays).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    it('ne défait pas une lecture plus récente par une plus ancienne qui revient après elle', async () => {
+        // Given : deux retours sur la page ; le premier lit les réglages d'avant que le lundi s'éteigne.
+        const { editor, server } = await loaded();
+        const before = server.settings;
+        let answerFirst: () => void = () => undefined;
+        server.read = () =>
+            new Promise((resolve) => {
+                answerFirst = () => {
+                    resolve(before);
+                };
+            });
+        const first = editor.load();
+        server.settings = { ...server.settings, workingDays: [2, 3, 4, 5] };
+        server.read = () => Promise.resolve(server.settings);
+
+        // When : la seconde lecture revient avant la première.
+        await editor.load();
+        answerFirst();
+        await first;
+
+        // Then
+        expect(editor.current().settings?.workingDays).toEqual([2, 3, 4, 5]);
+    });
+
     it('dit quand les réglages ne se lisent pas', async () => {
         const server = new FakeServer();
         server.read = () => Promise.reject(new Error('réseau'));

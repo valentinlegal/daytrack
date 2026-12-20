@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useEffectEvent } from 'react';
 
 import { matchesKeyShortcuts } from './components/keyShortcuts';
 
@@ -6,10 +6,28 @@ import { matchesKeyShortcuts } from './components/keyShortcuts';
 export const ALL_SAVED = 'Toutes les modifications sont enregistrées.';
 
 /** Ctrl+S, ou ⌘S sur Mac ; jamais une touche morte en cours de composition. */
-export function isSaveShortcut(
+function isSaveShortcut(
     event: Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'isComposing'>,
 ): boolean {
     return !event.isComposing && matchesKeyShortcuts(event, 'Control+S');
+}
+
+/**
+ * Entrée enregistre, une fois : une touche tenue ne renvoie pas l'enregistrement à chaque
+ * répétition. Dans une fenêtre où l'on saisit, Ctrl/⌘+S fait de même.
+ *
+ * @param shortcut faux hors d'une fenêtre : le champ laisse Ctrl/⌘+S à la page, dont
+ *                 useSaveShortcut enregistre aussi ce qui est tapé
+ */
+export function saveOnEnter(save: () => void, { shortcut = true }: { readonly shortcut?: boolean } = {}) {
+    return (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (event.key === 'Enter' || (shortcut && isSaveShortcut(event.nativeEvent))) {
+            event.preventDefault();
+            if (!event.repeat) {
+                save();
+            }
+        }
+    };
 }
 
 /**
